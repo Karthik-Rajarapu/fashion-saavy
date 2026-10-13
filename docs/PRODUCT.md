@@ -97,7 +97,7 @@ Users complete onboarding, build a usable wardrobe, request several outfits, ref
 
 These are not yet decided. Don't invent answers for them in code; raise them instead.
 
-- Sign-in methods and the minimum supported user age (this has privacy implications for photos)
+- The minimum supported user age (this has privacy implications for photos). *Sign-in method decided (2026-10): passwordless email codes.*
 - How saved-outfit reminders are delivered (in-app only, email, or push)
 - Whether **Worn** can be recorded alongside Love/Okay/Not for me on the same outfit, and whether it can be recorded more than once
 - Where inspiration and case-study content comes from and who authors it, including image rights for celebrity/creator photos

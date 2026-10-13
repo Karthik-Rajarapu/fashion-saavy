@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { Alert, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { signOut, useAuthSession } from '../../auth/auth';
 import { AppText } from '../../ui/AppText';
 import { Button } from '../../ui/Button';
 import { Rule } from '../../ui/Rule';
@@ -14,6 +15,23 @@ export function ProfileScreen() {
   const router = useRouter();
   const profile = useStyleProfile();
   const { garmentCount, isError: wardrobeError } = useWardrobeSummary();
+  const { user } = useAuthSession();
+  const [signingOut, setSigningOut] = useState(false);
+
+  function confirmSignOut() {
+    Alert.alert('Sign out?', 'Your wardrobe stays saved. Sign in again with your email to see it.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Sign out',
+        style: 'destructive',
+        onPress: () => {
+          setSigningOut(true);
+          // On completion the session ends and the app returns to sign-in.
+          void signOut().finally(() => setSigningOut(false));
+        },
+      },
+    ]);
+  }
 
   return (
     <Screen>
@@ -64,7 +82,10 @@ export function ProfileScreen() {
         />
         <InfoRow
           title="Account"
-          detail="No account yet. Sign-in comes in a later build; nothing in this preview is saved."
+          detail={user ? `Signed in as ${user.email}` : 'Signed in'}
+          action={
+            <Button label={signingOut ? 'Signing out…' : 'Sign out'} variant="link" disabled={signingOut} onPress={confirmSignOut} />
+          }
         />
       </View>
 

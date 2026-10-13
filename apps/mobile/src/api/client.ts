@@ -1,5 +1,6 @@
 import { ApiErrorResponseSchema, type ApiErrorCode } from '@fashion-saavy/contracts';
-import { getApiBaseUrl, getDevUserId } from '../platform/config';
+import { recheckSession, sessionCookie } from '../auth/auth';
+import { getApiBaseUrl } from '../platform/config';
 
 /** A failed API call. `message` is always safe to show to the user. */
 export class ApiError extends Error {
@@ -31,15 +32,26 @@ export async function apiRequest<T>(
   { method = 'GET', body, schema }: { method?: string; body?: unknown; schema?: { parse: (value: unknown) => T } } = {},
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
-  const devUserId = getDevUserId();
-  if (devUserId) headers['X-Dev-User-Id'] = devUserId;
+  // The server identifies the user only from this session cookie (kept in secure storage by the auth client).
+  const cookie = await sessionCookie();
+  if (cookie) headers.Cookie = cookie;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
-  const res = await send(`${getApiBaseUrl()}${path}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let res: Response;
+  try {
+    res = await send(`${getApiBaseUrl()}${path}`, {
+      method,
+      headers,
+      // The session travels only in the Cookie header above. Keep the native cookie store out of it, as Better
+      // Auth's Expo integration does for its own requests.
+      credentials: 'omit',
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    // The session was revoked or expired on the server: re-check it, which returns the app to sign-in.
+    if (error instanceof ApiError && error.status === 401) recheckSession();
+    throw error;
+  }
   if (!schema || res.status === 204) return undefined as T;
   return schema.parse(await res.json());
 }

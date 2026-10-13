@@ -1,6 +1,7 @@
 import * as ImagePicker from 'expo-image-picker';
 
-export type PickedPhoto = { uri: string; mimeType: string };
+/** `fileSize` is in bytes, when the platform reports it. */
+export type PickedPhoto = { uri: string; mimeType: string; fileSize?: number };
 
 export type PickResult =
   | { kind: 'picked'; photo: PickedPhoto }
@@ -29,5 +30,8 @@ export async function pickPhoto(source: 'camera' | 'library'): Promise<PickResul
     source === 'camera' ? await ImagePicker.launchCameraAsync(OPTIONS) : await ImagePicker.launchImageLibraryAsync(OPTIONS);
   const asset = result.canceled ? undefined : result.assets[0];
   if (!asset) return { kind: 'cancelled' };
-  return { kind: 'picked', photo: { uri: asset.uri, mimeType: asset.mimeType ?? 'image/jpeg' } };
+  return {
+    kind: 'picked',
+    photo: { uri: asset.uri, mimeType: asset.mimeType ?? 'image/jpeg', ...(asset.fileSize && { fileSize: asset.fileSize }) },
+  };
 }

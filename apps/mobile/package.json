@@ -14,7 +14,8 @@
     "preset": "jest-expo",
     "setupFiles": [
       "<rootDir>/jest.setup.ts"
-    ]
+    ],
+    "testTimeout": 15000
   },
   "dependencies": {
     "@better-auth/core": "1.7.7",

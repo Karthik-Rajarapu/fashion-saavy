@@ -4,9 +4,9 @@ import {
   type ApiErrorCode,
   type Garment,
 } from '@fashion-saavy/contracts';
+import { SESSION_COOKIE } from './fake-auth';
 
 export const API_URL = 'http://api.test';
-export const DEV_USER = '7f1f5b4e-3c2a-4d6e-9b8a-1c2d3e4f5a6b';
 
 type Failure = { method: string; path: RegExp; status: number; code: ApiErrorCode; message: string; times: number };
 type Call = { method: string; path: string; body: unknown };
@@ -26,6 +26,7 @@ export function installFakeApi() {
   const failures: Failure[] = [];
   const calls: Call[] = [];
   let seq = 0;
+  let sessionRevoked = false;
   let clock = Date.parse('2026-10-10T10:00:00Z');
 
   const nextId = () => `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
@@ -53,7 +54,8 @@ export function installFakeApi() {
     }
 
     const headers = new Headers(init?.headers);
-    if (headers.get('X-Dev-User-Id') !== DEV_USER) return apiError(401, 'unauthorized', 'Missing or invalid user identity.');
+    // Like the real API: only a valid session cookie identifies the user.
+    if (sessionRevoked || headers.get('Cookie') !== SESSION_COOKIE) return apiError(401, 'unauthorized', 'Sign in to continue.');
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ method, path, body });
 
@@ -131,6 +133,10 @@ export function installFakeApi() {
   });
 
   return {
+    /** The server stops accepting the session (expired or signed out elsewhere). */
+    revokeSession() {
+      sessionRevoked = true;
+    },
     garments,
     calls,
     fetchMock,

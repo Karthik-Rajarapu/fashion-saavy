@@ -1,5 +1,5 @@
-import { Alert } from 'react-native';
-import { fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { Alert, AppState, type AppStateStatus } from 'react-native';
+import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import RootLayout from '../app/_layout';
 import TabsLayout from '../app/(tabs)/_layout';
 import HomeRoute from '../app/(tabs)/index';
@@ -11,9 +11,14 @@ import ApiStatusRoute from '../app/dev/api-status';
 import EditGarmentRoute from '../app/garment/[id]/edit';
 import GarmentRoute from '../app/garment/[id]/index';
 import QuestionnaireRoute from '../app/questionnaire';
+import SignInRoute from '../app/sign-in';
 import StoryRoute from '../app/story/[id]';
 import { pickPhoto } from '../src/platform/photos';
 import { installFakeApi, type FakeApi } from '../test-support/fake-api';
+import { fakeAuth } from '../test-support/fake-auth';
+
+// Real sign-in is covered by auth.test.tsx (app) and the server's auth tests; here the user is signed in.
+jest.mock('../src/auth/auth', () => require('../test-support/fake-auth'));
 
 // The native picker is replaced; everything above it (form, upload handshake, API calls) is real.
 jest.mock('../src/platform/photos', () => ({ pickPhoto: jest.fn() }));
@@ -33,6 +38,7 @@ const routes = {
   'story/[id]': StoryRoute,
   questionnaire: QuestionnaireRoute,
   'dev/api-status': ApiStatusRoute,
+  'sign-in': SignInRoute,
 };
 
 // RNTL 14 renders asynchronously; renderRouter's result is itself a promise (see navigation.test.tsx).
@@ -44,6 +50,7 @@ async function renderApp(initialUrl: string) {
 
 let api: FakeApi;
 beforeEach(() => {
+  fakeAuth.reset({ signedInAs: 'alice@example.com' });
   api = installFakeApi();
   mockPickPhoto.mockResolvedValue({ kind: 'picked', photo: { uri: 'file:///photos/shirt.jpg', mimeType: 'image/jpeg' } });
 });
@@ -134,6 +141,20 @@ describe('adding a garment', () => {
     expect([...api.garments.values()]).toHaveLength(1);
   });
 
+  it('refuses a photo over the size limit before uploading it', async () => {
+    mockPickPhoto.mockResolvedValue({
+      kind: 'picked',
+      photo: { uri: 'file:///photos/huge.jpg', mimeType: 'image/jpeg', fileSize: 12 * 1024 * 1024 },
+    });
+    await renderApp('/add-garment');
+    await addGarmentThroughForm({ name: 'Too big', color: 'Blue' });
+
+    expect(await screen.findByText('This photo is larger than 10 MB. Try a different photo.')).toBeTruthy();
+    const uploads = api.fetchMock.mock.calls.filter(([input]) => String(input).includes('/v1/uploads/'));
+    expect(uploads).toHaveLength(0);
+    expect(api.garments.size).toBe(0);
+  });
+
   it('requires a photo and a category before saving', async () => {
     mockPickPhoto.mockResolvedValue({ kind: 'cancelled' });
     await renderApp('/add-garment');
@@ -210,6 +231,27 @@ describe('editing and deleting', () => {
   it('says so when a garment no longer exists', async () => {
     await renderApp('/garment/00000000-0000-4000-8000-999999999999');
     expect(await screen.findByText('This garment is no longer in your wardrobe.')).toBeTruthy();
+  });
+});
+
+describe('photo links', () => {
+  it('refreshes the wardrobe when the app returns to the foreground, so signed photo links are renewed', async () => {
+    const appState = jest.spyOn(AppState, 'addEventListener');
+    api.seed({ category: 'top', name: 'White shirt' });
+    await renderApp('/wardrobe');
+    expect(await screen.findByText('White shirt')).toBeTruthy();
+    const listCalls = () => api.calls.filter((call) => call.method === 'GET' && call.path === '/v1/garments').length;
+    expect(listCalls()).toBe(1);
+
+    const onAppStateChange = appState.mock.calls.at(-1)![1] as (state: AppStateStatus) => void;
+    await act(async () => onAppStateChange('background'));
+    await act(async () => {
+      jest.advanceTimersByTime(60 * 60 * 1000); // long enough for the photo links to expire
+    });
+    await act(async () => onAppStateChange('active'));
+
+    expect(listCalls()).toBe(2);
+    expect(screen.getByText('White shirt')).toBeTruthy();
   });
 });
 

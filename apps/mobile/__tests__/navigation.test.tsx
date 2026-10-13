@@ -8,11 +8,16 @@ import WardrobeRoute from '../app/(tabs)/wardrobe';
 import AddGarmentRoute from '../app/add-garment';
 import ApiStatusRoute from '../app/dev/api-status';
 import QuestionnaireRoute from '../app/questionnaire';
+import SignInRoute from '../app/sign-in';
 import EditGarmentRoute from '../app/garment/[id]/edit';
 import GarmentRoute from '../app/garment/[id]/index';
 import StoryRoute from '../app/story/[id]';
 import { SAMPLE_STORIES } from '../src/features/inspiration/sample-stories';
 import { installFakeApi, type FakeApi } from '../test-support/fake-api';
+import { fakeAuth } from '../test-support/fake-auth';
+
+// Real sign-in is covered by auth.test.tsx (app) and the server's auth tests; here the user is signed in.
+jest.mock('../src/auth/auth', () => require('../test-support/fake-auth'));
 
 const routes = {
   _layout: RootLayout,
@@ -25,6 +30,7 @@ const routes = {
   'add-garment': AddGarmentRoute,
   questionnaire: QuestionnaireRoute,
   'dev/api-status': ApiStatusRoute,
+  'sign-in': SignInRoute,
   'garment/[id]/index': GarmentRoute,
   'garment/[id]/edit': EditGarmentRoute,
 };
@@ -43,6 +49,7 @@ async function renderApp(initialUrl = '/') {
 
 let api: FakeApi;
 beforeEach(() => {
+  fakeAuth.reset({ signedInAs: 'alice@example.com' });
   api = installFakeApi(); // an empty wardrobe unless a test seeds one
 });
 afterEach(() => {

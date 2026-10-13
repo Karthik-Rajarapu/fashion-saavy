@@ -30,6 +30,10 @@ export async function uploadPhoto(photo: PickedPhoto): Promise<string> {
   if (!ticket.acceptedTypes.includes(photo.mimeType)) {
     throw new ApiError(415, 'unsupported_media_type', "This photo format isn't supported. Try a different photo.");
   }
+  // The server rejects it too, but it may close the connection mid-upload, which reads as a network failure.
+  if (photo.fileSize !== undefined && photo.fileSize > ticket.maxBytes) {
+    throw new ApiError(413, 'payload_too_large', `This photo is larger than ${Math.floor(ticket.maxBytes / 1024 / 1024)} MB. Try a different photo.`);
+  }
 
   const form = new FormData();
   for (const [name, value] of Object.entries(ticket.fields)) form.append(name, value);
