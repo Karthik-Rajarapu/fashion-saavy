@@ -40,7 +40,7 @@
 | Media storage | **S3-compatible object storage** (private) | Garment images are large and private. Uploads and downloads use short-lived signed URLs. The vendor is chosen at deployment time. **Interim (implemented):** a private local-disk adapter behind the same signed-URL interface, served by the API's `/v1/uploads/:token` and `/v1/files/:token` capability routes. |
 | Image processing | **sharp** | Normalization, resizing, EXIF/GPS stripping, derivatives. |
 | Background jobs | **pg-boss** | Handles AI extraction, Try-On asset generation, saved-outfit expiry and reminders, with no Redis. |
-| Auth | **Better Auth** + its Expo client integration | Self-hosted, with sessions in our Postgres. The token is kept in secure storage on the device. **Interim (implemented):** none of this exists yet. A development-only identity trusts the `X-Dev-User-Id` header when the server runs with `DEV_AUTH=true`, and the config refuses that in production. Data is still owner-scoped and tested for cross-user isolation. |
+| Auth | **Better Auth** + its Expo client integration | Self-hosted, with sessions in our Postgres. The token is kept in secure storage on the device. **Implemented:** Better Auth 1.7 with the email-OTP plugin (the chosen sign-in method) and the Expo plugin; see §11. Codes are delivered by **Resend** or, in development, a local outbox. No sending domain is verified yet, so sign-in isn't usable by real users. |
 | AI (language + vision) | **Anthropic Claude** via the official SDK, behind internal `ai` ports | One provider covers garment attribute extraction (vision) and outfit composition/rationale, with structured output. Models are set in config, and the port allows a provider swap. |
 
 ### Shared tooling
@@ -202,9 +202,22 @@ All model access is **server-side only**, through `apps/server/src/platform/ai`.
 
 ## 11. Authentication & authorization
 
-- **Better Auth** on the server, with sessions in Postgres. The mobile app uses Better Auth's Expo integration: the session token is kept in **expo-secure-store** and sent with every API request. Tokens never go to AsyncStorage or logs.
-- Sign-in methods remain an open product question. One constraint to remember: if third-party social sign-in is offered on iOS, Apple's App Store rules generally require offering Sign in with Apple as well.
+- **Better Auth** on the server (`modules/identity`, mounted at `/v1/auth/*`), with users, sessions, pending codes and rate-limit counters in Postgres. **Sign-in is passwordless email codes only** (email-OTP plugin; passwords and social sign-in are off):
+  - Codes are 6 digits, expire after 5 minutes, allow 3 wrong attempts and are deleted on use. Only a hash is stored (`storeOTP: 'hashed'`). Requesting a new code replaces the old one.
+  - A code request gets the same response for known and unknown addresses. An account is created on the first successful verification.
+  - Rate limits: 3 code requests and 10 verifications per minute per client IP, stored in the database. The API overwrites the IP header Better Auth reads with the connection's address, so clients can't choose their bucket. Behind a reverse proxy, configure its trusted address instead (`advanced.ipAddress.trustedProxies`).
+  - Sessions last 30 days, are extended when used within their last day, and are revoked server-side on sign-out. User ids are Postgres-generated UUIDs, matching `owner_id` columns.
+  - Better Auth's `baseURL` is not set: the origin is taken from each request, which keeps LAN development working. Set it before using redirect-based flows (social sign-in, magic links).
+- **Email delivery** goes through an `EmailSender` adapter (`platform/email`), chosen explicitly with `EMAIL_PROVIDER` (no default):
+  - `resend`: the official Resend Node SDK (`RESEND_API_KEY`, `AUTH_EMAIL_FROM`; server-only). A send counts only when Resend accepts it and returns an id.
+  - `dev-outbox`: a local file under the data directory, never delivered. Config refuses it in production, and also refuses Resend's shared test sender (`onboarding@resend.dev`) there.
+  - Delivery is awaited. Better Auth answers success even when the delivery callback fails, so the API replaces that answer with a generic 503 (`CODE_DELIVERY_FAILED`). Known and unknown addresses take the same path, so this reveals nothing about accounts. A failed Resend send never falls back to the outbox.
+  - A failed send is logged as one structured line: masked address, provider, a sanitized error category and the HTTP status. Never the code, the email body, the key or the provider's response text, which can quote the recipient. For that reason the Resend SDK's own error logging is turned off on the adapter's client.
+- **Mobile:** Better Auth's Expo plugin keeps the session cookie (and a cached copy of the session) in **expo-secure-store**: Keychain on iOS, Keystore on Android. The app sends it with every API request, and it never goes to AsyncStorage or logs. A session is restored on launch and re-checked with the server. A 401 from the API returns the app to sign-in. Each signed-in user gets a fresh query cache, so nothing from a previous user is shown.
+- Auth endpoints return Better Auth's error format (`{ code, message }`), not the API envelope.
+- Social sign-in may come later. If it is offered on iOS, Apple's App Store rules generally require Sign in with Apple as well.
 - Redirect-based sign-in flows use the app's registered deep-link scheme.
+- **Development data from before sign-in existed** is left untouched. It is owned by development ids that belong to no user, so no signed-in account can see it, and it is never reassigned to a real user. For the same reason `garments.owner_id` has no foreign key to `user.id` yet. Adding one requires deleting or quarantining those rows first, as a deliberate, tested migration.
 - **Authorization is ownership-based.** Every repository method takes `userId` and scopes its queries by it, and there is no unscoped data access path for user-owned data. Cross-user access attempts return "not found".
 - There are no roles in V1 besides a possible internal content-authoring capability for inspiration, which stays restricted and separate from the mobile app.
 - Account deletion is a first-class use-case, available inside the app. It is required by app-store policies and by personal-data obligations, including India's DPDP Act.
@@ -254,5 +267,6 @@ Each vendor sits behind one adapter. Domain code never imports vendor SDKs.
 | Pose estimation library for Try-On | MediaPipe vs ML Kit spike | A spike before Try-On work starts |
 | Reminder delivery mechanism | Depends on the product decision (in-app / push / email) | Product decision (PRODUCT.md open questions) |
 | Developer accounts | Apple Developer Program, Google Play Console | Required before device distribution and store release |
-| Secure cross-device identity and hosting | Better Auth (documented), a hosted Postgres driver and the S3 adapter | The sign-in method (open product question in PRODUCT.md) and a hosting choice. Until then, data is per development server and identity is the dev-only header. |
+| Sending domain for sign-in codes | The Resend adapter (implemented) | A domain verified in Resend (DNS records), a sender address on it, and a production API key. Until then Resend only delivers to the account owner's own address, from its test sender. |
+| Hosting | A hosted Postgres driver and the S3 adapter | A hosting choice. Until then, data lives on one development server. |
 | App identifiers | `com.fashionsaavy.app` (Android package and iOS bundle ID), used for local development builds only | Confirmation before any store or EAS setup; the identifiers are permanent once published |

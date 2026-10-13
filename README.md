@@ -9,7 +9,8 @@ It is a **native cross-platform mobile app for Android and iOS**, backed by a se
 **Early build.** The mobile app has its four primary destinations (Home, Wardrobe, Stylist, Profile) with the visual identity in place.
 
 - **Works:** the wardrobe. You can add a garment with a photo, review and edit its details, see it in Wardrobe, edit it and delete it. Garments and photos are stored by the API server, so they survive app restarts.
-- **Development-only foundations:** there is no real sign-in yet. Identity is a development header (`DEV_AUTH`), and the server refuses to run in production. The database is embedded PostgreSQL (PGlite), and photos are kept on the server's local disk (see [ARCHITECTURE.md](docs/ARCHITECTURE.md), "Open architecture decisions").
+- **Sign-in:** passwordless email codes (Better Auth). Every wardrobe request is tied to a verified server-side session. Codes are emailed through **Resend** when it's configured, or written to a local development outbox (`apps/server/.data/dev-outbox/sign-in-codes.jsonl`). No sending domain is verified yet, so sign-in isn't usable by real users (see [Sign-in email](#sign-in-email)).
+- **Development-only foundations:** the database is embedded PostgreSQL (PGlite) and photos are kept on the server's local disk. The server refuses to run in production (see [ARCHITECTURE.md](docs/ARCHITECTURE.md), "Open architecture decisions").
 - **Not built yet:** the style questionnaire, outfit generation and Try-On. Home stories and the example Style Profile are sample content and are labelled as such.
 
 ## Documentation map
@@ -55,7 +56,7 @@ No Docker or database server is needed yet. The API embeds PostgreSQL (PGlite) a
 
 ```sh
 pnpm install
-cp apps/server/.env.example apps/server/.env   # DEV_AUTH=true and a STORAGE_SIGNING_SECRET for local development
+cp apps/server/.env.example apps/server/.env   # then set BETTER_AUTH_SECRET and STORAGE_SIGNING_SECRET; EMAIL_PROVIDER=dev-outbox (see the file)
 cp apps/mobile/.env.example apps/mobile/.env   # then set EXPO_PUBLIC_API_URL for your device (see the file)
 ```
 
@@ -83,7 +84,29 @@ Prerequisites: dependencies installed (`pnpm install`), a compatible version of 
 
 - If the phone can't find the PC (common on campus Wi-Fi), connect the PC to the phone's hotspot and try again.
 - If Expo Go reports an SDK version mismatch, follow Expo's compatibility guidance for this project's Expo SDK version (see `expo` in `apps/mobile/package.json`).
-- The developer API status screen (linked from Profile when the app runs from the dev server) is optional. To use it, set `EXPO_PUBLIC_API_URL` in `apps/mobile/.env` to `http://<PC LAN IP>:3000`, start the API separately with `pnpm dev:server`, then restart Expo. The rest of the app doesn't need the API.
+- The app needs the API from the first screen, because signing in does. A phone can't use `localhost` or the emulator address `10.0.2.2`:
+  1. Find the PC's LAN address (`ipconfig` on Windows, the IPv4 address of the adapter on the phone's network).
+  2. Set `EXPO_PUBLIC_API_URL=http://<PC LAN IP>:3000` in `apps/mobile/.env`. Expo inlines it when bundling, so restart Expo with `--clear` after changing it.
+  3. Start the API with `pnpm dev:server`. It listens on all network interfaces, and photo links use the address the phone called.
+  4. On Windows, allow Node.js through the firewall for private networks when prompted, and make sure the network profile is Private.
+  5. Check from the phone's browser that `http://<PC LAN IP>:3000/v1/health` shows `{"status":"ok"}`.
+- To sign in during development, request a code in the app, then read it from the last line of `apps/server/.data/dev-outbox/sign-in-codes.jsonl`. It is not emailed.
+
+### Sign-in email
+
+The server sends sign-in codes through the provider named by `EMAIL_PROVIDER` in `apps/server/.env`. It has no default, and the server won't start without it.
+
+- **`dev-outbox` (local development, no account needed).** Nothing is emailed. Each code is appended to `apps/server/.data/dev-outbox/sign-in-codes.jsonl` (gitignored), and the console shows only a masked address. Read the latest code with `Get-Content apps\server\.data\dev-outbox\sign-in-codes.jsonl -Tail 1` (PowerShell) or `tail -n 1` on that file. The server refuses this mode in production.
+- **`resend` (real email).** Set these in `apps/server/.env` only. They're never `EXPO_PUBLIC_*` values, never in the app, and never committed:
+  ```sh
+  EMAIL_PROVIDER=resend
+  RESEND_API_KEY=re_...        # Resend dashboard → API Keys; a key limited to "Sending access" is enough
+  AUTH_EMAIL_FROM=Fashion Saavy <sign-in@your-verified-domain>
+  ```
+  Restart `pnpm dev:server` after changing them. If Resend rejects a send, the app shows a generic error, the server logs one line with the masked address, Resend's error category and the HTTP status (never its full error text), and nothing goes to the outbox.
+- **Until a domain is verified,** Resend's test sender `onboarding@resend.dev` only delivers to the email address of the Resend account owner. That's fine for trying the flow with your own inbox, but it's not a way to reach other users. The server refuses that sender in production.
+- **Verifying a sending domain** needs the Resend dashboard and DNS access. Add the domain in Resend → Domains, create the DNS records it lists (SPF/DKIM, optionally DMARC and a return-path) at your DNS host, and wait for Resend to show it as verified. Then set `AUTH_EMAIL_FROM` to an address on that domain.
+- **Testing safely:** the automated tests never call Resend (they use a fake transport). For a manual check, request a code for an inbox you own. Codes never appear in server logs; don't paste them or your API key into issues or chats.
 
 ### Dependency notes
 
