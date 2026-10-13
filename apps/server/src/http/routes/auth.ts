@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { CLIENT_IP_HEADER, type Auth } from '../../modules/identity';
+import { CLIENT_IP_HEADER, handleAuthRequest, type Auth } from '../../modules/identity';
 import { connectionAddress } from '../identity';
 
 /**
@@ -16,6 +16,6 @@ export function authRoutes(auth: Auth) {
     headers.delete(CLIENT_IP_HEADER);
     const address = connectionAddress(c);
     if (address) headers.set(CLIENT_IP_HEADER, address);
-    return auth.handler(new Request(c.req.raw, { headers }));
+    return handleAuthRequest(auth, new Request(c.req.raw, { headers }));
   });
 }

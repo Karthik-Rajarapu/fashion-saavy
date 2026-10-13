@@ -5,7 +5,7 @@ import { createApp } from './http/app';
 import { createAuth } from './modules/identity';
 import { createWardrobeService } from './modules/wardrobe';
 import { openDatabase } from './platform/db/client';
-import { createDevOutboxSender } from './platform/email/email-sender';
+import { createEmailSender } from './platform/email';
 import { createLocalDiskStorage } from './platform/storage/local-disk-storage';
 
 /** The mobile app's URL scheme (apps/mobile/app.config.ts), trusted as an origin for its auth requests. */
@@ -16,9 +16,14 @@ const database = await openDatabase(join(config.dataDir, 'pglite'));
 const storage = createLocalDiskStorage({ rootDir: join(config.dataDir, 'uploads'), secret: config.signingSecret });
 const wardrobe = createWardrobeService({ db: database.db, storage });
 
-// loadConfig refuses production, so the development outbox can never stand in for real delivery.
-const emailSender = createDevOutboxSender(join(config.dataDir, 'dev-outbox', 'sign-in-codes.jsonl'));
-console.warn(`Email delivery: development outbox only. Sign-in codes are written to ${config.dataDir}/dev-outbox/, not emailed.`);
+// The provider is chosen explicitly (EMAIL_PROVIDER); loadConfig refuses the development outbox in production, and a
+// failed Resend send is reported as a failure, never retried through the outbox.
+const emailSender = createEmailSender(config.email, { outboxFile: join(config.dataDir, 'dev-outbox', 'sign-in-codes.jsonl') });
+if (emailSender.kind === 'resend') {
+  console.log('Email delivery: Resend.');
+} else {
+  console.warn(`Email delivery: development outbox. Sign-in codes are written to ${config.dataDir}/dev-outbox/, not emailed.`);
+}
 
 const auth = createAuth({ db: database.db, secret: config.authSecret, emailSender, appScheme: APP_SCHEME });
 

@@ -1,9 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { emailOTP } from 'better-auth/plugins/email-otp';
 import { expo } from '@better-auth/expo';
 import type { Db } from '../../platform/db/client';
-import { maskEmail, type EmailSender } from '../../platform/email/email-sender';
+import { EmailDeliveryError, maskEmail, type EmailSender } from '../../platform/email/email-sender';
 import * as schema from './infrastructure/schema';
 
 /** Auth routes live under the versioned API (ARCHITECTURE.md §8). */
@@ -30,6 +31,15 @@ export const AUTH_RATE_LIMITS = {
 } as const;
 
 const DAY = 24 * 60 * 60;
+
+/** The response to a code request whose email could not be handed to the provider. Deliberately generic. */
+export const CODE_DELIVERY_FAILED = {
+  code: 'CODE_DELIVERY_FAILED',
+  message: "We couldn't send your code right now. Try again in a few minutes.",
+} as const;
+
+/** Per request: did sending the sign-in code fail? Set by the delivery callback, read by handleAuthRequest. */
+const codeDelivery = new AsyncLocalStorage<{ failed: boolean }>();
 
 type Options = { db: Db; secret: string; emailSender: EmailSender; appScheme: string };
 
@@ -77,12 +87,18 @@ export function authOptions({ db, secret, emailSender, appScheme }: Options) {
         rateLimit: AUTH_RATE_LIMITS.sendCode,
         async sendVerificationOTP({ email, otp, type }) {
           if (type !== 'sign-in') return; // only sign-in codes are used
-          // Not awaited by the response path, so delivery time doesn't leak whether an address is known.
-          void emailSender
-            .sendSignInCode({ to: email, code: otp, expiresInMinutes: SIGN_IN_CODE.expiresInSeconds / 60 })
-            .catch((error: unknown) => {
-              console.error(`Sign-in code delivery failed for ${maskEmail(email)}:`, error instanceof Error ? error.message : error);
-            });
+          // Awaited so a failed send is never reported as sent. Known and unknown addresses both reach this point
+          // (sign-up is on), so waiting for the provider doesn't reveal whether an account exists.
+          try {
+            await emailSender.sendSignInCode({ to: email, code: otp, expiresInMinutes: SIGN_IN_CODE.expiresInSeconds / 60 });
+          } catch (error) {
+            // Better Auth would swallow a thrown error and still answer success; flag it for handleAuthRequest.
+            const store = codeDelivery.getStore();
+            if (store) store.failed = true;
+            // Only the masked address and sanitized diagnostics: never the code, body, credentials or provider text.
+            const diagnostics = error instanceof EmailDeliveryError ? error.diagnostics : { category: 'unexpected_error' };
+            console.error('Sign-in code delivery failed', { to: maskEmail(email), ...diagnostics });
+          }
         },
       }),
     ],
@@ -94,3 +110,15 @@ export function createAuth(options: Options) {
 }
 
 export type Auth = ReturnType<typeof createAuth>;
+
+/**
+ * Runs a request through Better Auth. When a code request's email couldn't be handed to the provider, the client
+ * gets a generic 503 instead of Better Auth's success. The code already stored is unusable: nobody received it,
+ * only its hash is kept, and it expires.
+ */
+export async function handleAuthRequest(auth: Auth, request: Request): Promise<Response> {
+  const delivery = { failed: false };
+  const response = await codeDelivery.run(delivery, () => auth.handler(request));
+  if (!delivery.failed) return response;
+  return Response.json(CODE_DELIVERY_FAILED, { status: 503 });
+}

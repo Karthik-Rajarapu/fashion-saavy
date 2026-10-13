@@ -35,4 +35,5 @@ it('keeps sessions, garments and their photos across a server restart', async ()
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }
-});
+  // Starts two on-disk databases, which can take well over the default while other test files start theirs.
+}, 90_000);

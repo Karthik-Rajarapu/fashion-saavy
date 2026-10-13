@@ -39,6 +39,8 @@ type Options = {
   databaseDir?: string;
   /** Reuse a storage directory (for restart tests). */
   storageDir?: string;
+  /** Deliver codes through this sender instead of the recording one (signIn() then can't read codes). */
+  emailSender?: EmailSender;
 };
 
 export type Session = { cookie: string; userId: string; email: string };
@@ -47,14 +49,14 @@ export type Session = { cookie: string; userId: string; email: string };
  * A real app over a real (embedded) Postgres, real Better Auth and real local-disk storage: no mocks at the data
  * or auth layer. Starting the database is slow, so create one server per test file and call `reset()` between tests.
  */
-export async function createTestServer({ databaseDir, storageDir }: Options = {}) {
+export async function createTestServer({ databaseDir, storageDir, emailSender }: Options = {}) {
   const tempDir = await mkdtemp(join(tmpdir(), 'fashion-saavy-test-'));
   const uploadsDir = storageDir ?? join(tempDir, 'uploads');
   const database = await openDatabase(databaseDir);
   const storage = createLocalDiskStorage({ rootDir: uploadsDir, secret: TEST_SIGNING_SECRET });
   const wardrobe = createWardrobeService({ db: database.db, storage });
   const email = createRecordingEmailSender();
-  const auth = createAuth({ db: database.db, secret: TEST_AUTH_SECRET, emailSender: email.sender, appScheme: 'fashionsaavy' });
+  const auth = createAuth({ db: database.db, secret: TEST_AUTH_SECRET, emailSender: emailSender ?? email.sender, appScheme: 'fashionsaavy' });
   const app = createApp({ auth, wardrobe, storage });
 
   // Each signIn() comes from its own address by default, so tests don't share rate-limit buckets by accident.
