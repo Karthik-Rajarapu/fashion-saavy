@@ -60,14 +60,17 @@ afterEach(() => {
 });
 
 const field = (label: string) => screen.getByLabelText(label);
+const chip = (name: string) => screen.getByRole('button', { name });
+const isSelected = (name: string) => chip(name).props.accessibilityState?.selected === true;
 
-async function addGarmentThroughForm({ name, color }: { name: string; color: string }) {
-  await fireEvent.press(screen.getByRole('button', { name: 'Choose from library' }));
-  await fireEvent.press(screen.getByRole('button', { name: 'Top' }));
+/** Adds a top with a name, a main colour (a chip label such as 'White') and one occasion. */
+async function addGarmentThroughForm({ name, colour }: { name: string; colour: string }) {
+  await fireEvent.press(chip('Choose from library'));
+  await fireEvent.press(chip('Top'));
   await fireEvent.changeText(field('Name'), name);
-  await fireEvent.changeText(field('Colour'), color);
-  await fireEvent.press(screen.getByRole('button', { name: 'College' }));
-  await fireEvent.press(screen.getByRole('button', { name: 'Save to wardrobe' }));
+  await fireEvent.press(chip(colour));
+  await fireEvent.press(chip('College day'));
+  await fireEvent.press(chip('Save to wardrobe'));
 }
 
 describe('wardrobe list', () => {
@@ -84,8 +87,18 @@ describe('wardrobe list', () => {
     expect(screen.getByText('Indigo jeans')).toBeTruthy();
     expect(screen.queryByText('White shirt')).toBeNull();
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Dresses' }));
-    expect(screen.getByText('No dresses yet.')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'One-pieces' }));
+    expect(screen.getByText('No one-pieces yet.')).toBeTruthy();
+  });
+
+  it('shows a garment without a category as needing one', async () => {
+    // As the taxonomy migration leaves a garment from the old "ethnic" category.
+    api.seed({ category: null, name: 'Old kurta', tagsConfirmed: false, attributes: { style: 'indian' } });
+    await renderApp('/wardrobe');
+
+    expect(await screen.findByRole('button', { name: 'Old kurta, Needs a category' })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Tops' }));
+    expect(screen.queryByText('Old kurta')).toBeNull();
   });
 
   it('offers no shoes category', async () => {
@@ -124,7 +137,7 @@ describe('adding a garment', () => {
     await fireEvent.press(await screen.findByRole('button', { name: 'Add a garment' }));
     expect(router.getPathname()).toBe('/add-garment');
 
-    await addGarmentThroughForm({ name: 'White linen shirt', color: 'White' });
+    await addGarmentThroughForm({ name: 'White linen shirt', colour: 'White' });
 
     expect(await screen.findByText('White linen shirt')).toBeTruthy();
     expect(router.getPathname()).toBe('/wardrobe');
@@ -135,8 +148,14 @@ describe('adding a garment', () => {
     expect(create).toMatchObject({
       method: 'POST',
       path: '/v1/garments',
-      body: { category: 'top', name: 'White linen shirt', attributes: { color: 'White', occasions: ['college'] } },
+      body: {
+        category: 'top',
+        name: 'White linen shirt',
+        attributes: { primaryColour: 'white', occasions: ['college-day'] },
+        tagsConfirmed: true,
+      },
     });
+    expect(create?.body).not.toHaveProperty('type'); // no type chosen, so none is sent
     expect((create?.body as { imageId?: string }).imageId).toMatch(/^[0-9a-f-]{36}$/);
     expect([...api.garments.values()]).toHaveLength(1);
   });
@@ -147,7 +166,7 @@ describe('adding a garment', () => {
       photo: { uri: 'file:///photos/huge.jpg', mimeType: 'image/jpeg', fileSize: 12 * 1024 * 1024 },
     });
     await renderApp('/add-garment');
-    await addGarmentThroughForm({ name: 'Too big', color: 'Blue' });
+    await addGarmentThroughForm({ name: 'Too big', colour: 'Blue' });
 
     expect(await screen.findByText('This photo is larger than 10 MB. Try a different photo.')).toBeTruthy();
     const uploads = api.fetchMock.mock.calls.filter(([input]) => String(input).includes('/v1/uploads/'));
@@ -170,12 +189,85 @@ describe('adding a garment', () => {
     api.fail('POST', /^\/v1\/garments$/, { status: 500, message: 'Something went wrong on our side.' });
     const router = await renderApp('/add-garment');
 
-    await addGarmentThroughForm({ name: 'Kurta', color: 'Saffron' });
+    await addGarmentThroughForm({ name: 'Kurta', colour: 'Mustard' });
 
     expect(await screen.findByText('Something went wrong on our side.')).toBeTruthy();
     expect(router.getPathname()).toBe('/add-garment');
     expect(screen.getByDisplayValue('Kurta')).toBeTruthy(); // nothing typed is lost
     expect(api.garments.size).toBe(0);
+  });
+
+  it('sends the chosen details as fixed values, and tapping a chosen chip clears it', async () => {
+    await renderApp('/add-garment');
+    await fireEvent.press(chip('Choose from library'));
+    await fireEvent.press(chip('Top'));
+    await fireEvent.press(chip('Kurta/Kurti'));
+    await fireEvent.changeText(field('Name'), 'Teal kurta');
+    await fireEvent.press(chip('Fusion'));
+    await fireEvent.press(chip('Teal'));
+    // The second colour picker shows the same names; its chips say which picker they belong to.
+    await fireEvent.press(chip('Gold, second colour'));
+    await fireEvent.press(chip('Print'));
+    await fireEvent.press(chip('Relaxed'));
+    await fireEvent.press(chip('Knee'));
+    await fireEvent.press(chip('Cotton'));
+    await fireEvent.press(chip('Light'));
+    await fireEvent.press(chip('3 · Smart casual'));
+    await fireEvent.press(chip('Festival'));
+    await fireEvent.press(chip('Ethnic day'));
+
+    await fireEvent.press(chip('Relaxed')); // changed their mind: fit is unset again
+    expect(isSelected('Relaxed')).toBe(false);
+    await fireEvent.press(chip('Ethnic day'));
+    expect(isSelected('Ethnic day')).toBe(false);
+
+    await fireEvent.press(chip('Save to wardrobe'));
+    expect(await screen.findByText('Teal kurta')).toBeTruthy();
+
+    const create = api.calls.find((call) => call.method === 'POST' && call.path === '/v1/garments');
+    expect(create?.body).toEqual({
+      category: 'top',
+      type: 'kurta-kurti',
+      name: 'Teal kurta',
+      attributes: {
+        style: 'fusion',
+        primaryColour: 'teal',
+        secondaryColour: 'gold',
+        pattern: 'print',
+        length: 'knee',
+        fabric: 'cotton',
+        fabricWeight: 'light',
+        formality: 3,
+        occasions: ['festival'],
+      },
+      imageId: expect.any(String),
+      tagsConfirmed: true,
+    });
+  });
+
+  it('offers only the types of the chosen category, and length only for tops and one-pieces', async () => {
+    await renderApp('/add-garment');
+    // Types depend on the category, so none are offered before one is chosen.
+    expect(screen.queryByRole('button', { name: 'Shirt' })).toBeNull();
+
+    await fireEvent.press(chip('Top'));
+    await fireEvent.press(chip('Shirt'));
+    await fireEvent.press(chip('Hip'));
+    expect(isSelected('Shirt')).toBe(true);
+
+    // A bottom has neither the shirt type nor a length, so both are cleared.
+    await fireEvent.press(chip('Bottom'));
+    expect(screen.queryByRole('button', { name: 'Shirt' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Hip' })).toBeNull();
+    expect(chip('Palazzo')).toBeTruthy();
+
+    await fireEvent.press(chip('Top'));
+    expect(isSelected('Shirt')).toBe(false);
+    expect(isSelected('Hip')).toBe(false);
+
+    await fireEvent.press(chip('One-piece'));
+    expect(chip('Saree')).toBeTruthy();
+    expect(chip('Calf')).toBeTruthy();
   });
 
   it('explains when camera access is denied and offers the library instead', async () => {
@@ -229,17 +321,20 @@ describe('AI suggestions while adding a garment', () => {
 
     expect(await screen.findByText(/Suggestions added and marked below/)).toBeTruthy();
     expect(field('Name').props.value).toBe('White linen shirt');
-    expect(field('Colour').props.value).toBe('White');
-    expect(field('Pattern').props.value).toBe('Solid');
-    expect(field('Material').props.value).toBe('');
-    expect(screen.getByRole('button', { name: 'Top' }).props.accessibilityState).toMatchObject({ selected: true });
-    expect(screen.getByRole('button', { name: 'College' }).props.accessibilityState).toMatchObject({ selected: true });
-    // Category, name, colour, pattern and occasions are marked until the user reviews them.
-    expect(screen.getAllByText('Suggested, check it')).toHaveLength(5);
+    expect(isSelected('Top')).toBe(true);
+    expect(isSelected('Shirt')).toBe(true);
+    expect(isSelected('White')).toBe(true);
+    expect(isSelected('White, second colour')).toBe(false);
+    expect(isSelected('Solid')).toBe(true);
+    expect(isSelected('College day')).toBe(true);
+    expect(isSelected('Cotton')).toBe(false); // not suggested, so left empty
+    // Category, type, name, colour, pattern and occasions are marked until the user reviews them.
+    expect(screen.getAllByText('Suggested, check it')).toHaveLength(6);
 
     // The user corrects one suggestion; its marker goes, the others stay.
-    await fireEvent.changeText(field('Colour'), 'Ivory');
-    expect(screen.getAllByText('Suggested, check it')).toHaveLength(4);
+    await fireEvent.press(chip('Cream'));
+    expect(isSelected('White')).toBe(false);
+    expect(screen.getAllByText('Suggested, check it')).toHaveLength(5);
 
     await fireEvent.press(screen.getByRole('button', { name: 'Save to wardrobe' }));
     expect(await screen.findByText('White linen shirt')).toBeTruthy();
@@ -248,8 +343,10 @@ describe('AI suggestions while adding a garment', () => {
     const create = api.calls.find((call) => call.method === 'POST' && call.path === '/v1/garments');
     expect(create?.body).toMatchObject({
       category: 'top',
+      type: 'shirt',
       name: 'White linen shirt',
-      attributes: { color: 'Ivory', pattern: 'Solid', occasions: ['college'] },
+      attributes: { primaryColour: 'cream', pattern: 'solid', occasions: ['college-day'] },
+      tagsConfirmed: true,
     });
     // One ticket and one upload, shared by the suggestions and the save.
     expect(api.calls.filter((call) => call.path === '/v1/garment-images')).toHaveLength(1);
@@ -267,15 +364,19 @@ describe('AI suggestions while adding a garment', () => {
 
     await fireEvent.press(await suggestButton());
     expect(await screen.findByRole('button', { name: 'Looking at your photo…' })).toBeTruthy();
-    await fireEvent.changeText(field('Colour'), 'Sky blue');
+    await fireEvent.press(chip('Sky blue'));
     await act(async () => release());
 
     expect(await screen.findByText(/Suggestions added/)).toBeTruthy();
     expect(field('Name').props.value).toBe('My favourite shirt');
-    expect(field('Colour').props.value).toBe('Sky blue');
-    expect(field('Pattern').props.value).toBe('Solid'); // still empty, so it was filled
-    expect(screen.getByRole('button', { name: 'Bottom' }).props.accessibilityState).toMatchObject({ selected: true });
-    expect(screen.getByRole('button', { name: 'Top' }).props.accessibilityState).toMatchObject({ selected: false });
+    expect(isSelected('Sky blue')).toBe(true);
+    expect(isSelected('White')).toBe(false);
+    expect(isSelected('Solid')).toBe(true); // still empty, so it was filled
+    expect(isSelected('Bottom')).toBe(true);
+    expect(isSelected('Top')).toBe(false);
+    // The suggested type (a shirt) doesn't belong to the user's category, so it isn't applied.
+    expect(screen.queryByRole('button', { name: 'Shirt' })).toBeNull();
+    expect(screen.getAllByText('Suggested, check it')).toHaveLength(2); // pattern and occasions
   });
 
   it('sends one request however often the button is tapped', async () => {
@@ -308,7 +409,8 @@ describe('AI suggestions while adding a garment', () => {
     expect(screen.queryByText('Internal details')).toBeNull();
     expect(field('Name').props.value).toBe('');
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Dress' }));
+    await fireEvent.press(chip('One-piece'));
+    await fireEvent.press(chip('Dress'));
     await fireEvent.changeText(field('Name'), 'Green midi dress');
     await fireEvent.press(screen.getByRole('button', { name: 'Save to wardrobe' }));
     expect(await screen.findByText('Green midi dress')).toBeTruthy();
@@ -332,14 +434,16 @@ describe('AI suggestions while adding a garment', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Choose from library' }));
     await fireEvent.press(await suggestButton());
     await screen.findByText(/Suggestions added/);
-    await fireEvent.changeText(field('Colour'), 'Cream');
+    await fireEvent.press(chip('Cream'));
 
     mockPickPhoto.mockResolvedValue({ kind: 'picked', photo: { uri: 'file:///photos/other.jpg', mimeType: 'image/jpeg' } });
     await fireEvent.press(screen.getByRole('button', { name: 'Choose another' }));
 
     expect(field('Name').props.value).toBe('');
-    expect(field('Colour').props.value).toBe('Cream');
-    expect(screen.getByRole('button', { name: 'Top' }).props.accessibilityState).toMatchObject({ selected: false });
+    expect(isSelected('Cream')).toBe(true);
+    expect(isSelected('Solid')).toBe(false);
+    expect(isSelected('Top')).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Shirt' })).toBeNull(); // no category, so no types
     expect(screen.queryByText('Suggested, check it')).toBeNull();
     expect(screen.queryByText(/Suggestions added/)).toBeNull();
   });
@@ -347,25 +451,61 @@ describe('AI suggestions while adding a garment', () => {
 
 describe('editing and deleting', () => {
   it('edits a garment and clears a removed attribute', async () => {
-    const saved = api.seed({ category: 'top', name: 'Old name', attributes: { color: 'Blue', pattern: 'Striped' } });
+    const saved = api.seed({
+      category: 'top',
+      name: 'Old name',
+      tagsConfirmed: false,
+      attributes: { primaryColour: 'blue', pattern: 'print' },
+    });
     const router = await renderApp('/wardrobe');
 
     await fireEvent.press(await screen.findByRole('button', { name: 'Old name, Top' }));
     expect(router.getPathname()).toBe(`/garment/${saved.id}`);
     await fireEvent.press(screen.getByRole('button', { name: 'Edit details' }));
 
+    expect(isSelected('Blue')).toBe(true);
     await fireEvent.changeText(field('Name'), 'New name');
-    await fireEvent.changeText(field('Pattern'), '');
+    await fireEvent.press(chip('Print')); // tapping the chosen pattern clears it
     await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
 
     expect(await screen.findByText('New name')).toBeTruthy();
     expect(router.getPathname()).toBe(`/garment/${saved.id}`);
-    expect(api.garments.get(saved.id)).toMatchObject({ name: 'New name', attributes: { color: 'Blue' } });
+    expect(api.garments.get(saved.id)).toMatchObject({
+      name: 'New name',
+      attributes: { primaryColour: 'blue' },
+      tagsConfirmed: true,
+    });
     expect(api.garments.get(saved.id)?.attributes.pattern).toBeUndefined();
   });
 
+  it('asks for a category before confirming a garment that has none', async () => {
+    const saved = api.seed({ category: null, name: 'Old kurta', tagsConfirmed: false, attributes: { style: 'indian' } });
+    const router = await renderApp(`/garment/${saved.id}`);
+    expect(await screen.findByText('Needs a category')).toBeTruthy();
+    await fireEvent.press(chip('Edit details'));
+
+    expect(await screen.findByRole('button', { name: 'Save changes' })).toBeTruthy();
+    expect(isSelected('Indian')).toBe(true);
+    await fireEvent.press(chip('Save changes'));
+    expect(screen.getByText('Choose a category.')).toBeTruthy();
+    expect(api.calls.filter((call) => call.method === 'PATCH')).toHaveLength(0);
+
+    await fireEvent.press(chip('Top'));
+    await fireEvent.press(chip('Kurta/Kurti'));
+    await fireEvent.press(chip('Save changes'));
+
+    expect(await screen.findByText('Old kurta')).toBeTruthy();
+    expect(router.getPathname()).toBe(`/garment/${saved.id}`);
+    expect(api.garments.get(saved.id)).toMatchObject({
+      category: 'top',
+      type: 'kurta-kurti',
+      attributes: { style: 'indian' },
+      tagsConfirmed: true,
+    });
+  });
+
   it('deletes a garment only after confirmation', async () => {
-    const saved = api.seed({ category: 'dress', name: 'Silk dress' });
+    const saved = api.seed({ category: 'one-piece', type: 'dress', name: 'Silk dress' });
     const alert = jest.spyOn(Alert, 'alert');
     const router = await renderApp(`/garment/${saved.id}`);
 
@@ -413,7 +553,7 @@ describe('photo links', () => {
 describe('persistence', () => {
   it('still shows a saved garment after the app restarts', async () => {
     const first = await renderApp('/add-garment');
-    await addGarmentThroughForm({ name: 'Survives restarts', color: 'Green' });
+    await addGarmentThroughForm({ name: 'Survives restarts', colour: 'Green' });
     expect(await screen.findByText('Survives restarts')).toBeTruthy();
     await first.unmount();
 

@@ -36,7 +36,14 @@ export function installFakeApi() {
   } = {
     availability: { available: true, processor: 'Google' },
     response: {
-      suggestions: { category: 'top', name: 'White linen shirt', color: 'White', pattern: 'Solid', occasions: ['college'] },
+      suggestions: {
+        category: 'top',
+        type: 'shirt',
+        name: 'White linen shirt',
+        primaryColour: 'white',
+        pattern: 'solid',
+        occasions: ['college-day'],
+      },
       unsupported: null,
     },
     held: null,
@@ -49,6 +56,13 @@ export function installFakeApi() {
     displayUrl: `${API_URL}/v1/files/display-${id}`,
     thumbnailUrl: `${API_URL}/v1/files/thumb-${id}`,
     expiresAt: '2026-10-10T11:00:00.000Z',
+  });
+  /** The photo fields of a garment. No cutout job runs in tests, so a photo's cutout stays pending. */
+  const photoFields = (image: Garment['image']) => ({
+    image,
+    originalImageUrl: image?.displayUrl ?? null,
+    cutoutImageUrl: null,
+    cutoutStatus: image ? ('pending' as const) : null,
   });
 
   async function handle(method: string, path: string, init: RequestInit | undefined): Promise<Response> {
@@ -103,12 +117,14 @@ export function installFakeApi() {
       const garment: Garment = {
         id: nextId(),
         category: input.category,
+        type: input.type ?? null,
         name: input.name ?? null,
         attributes: input.attributes ?? {},
         attributeSources: Object.fromEntries(Object.keys(input.attributes ?? {}).map((k) => [k, 'user'])),
         fitNote: input.fitNote ?? null,
         status: 'confirmed',
-        image: input.imageId ? imageOf(input.imageId) : null,
+        tagsConfirmed: input.tagsConfirmed ?? false,
+        ...photoFields(input.imageId ? imageOf(input.imageId) : null),
         createdAt: now,
         updatedAt: now,
       };
@@ -131,13 +147,15 @@ export function installFakeApi() {
       const updated: Garment = {
         ...existing,
         ...(patch.category !== undefined && { category: patch.category }),
+        ...(patch.type !== undefined && { type: patch.type }),
         ...(patch.name !== undefined && { name: patch.name }),
+        ...(patch.tagsConfirmed !== undefined && { tagsConfirmed: patch.tagsConfirmed }),
         ...(patch.fitNote !== undefined && { fitNote: patch.fitNote }),
         ...(patch.attributes !== undefined && {
           attributes: patch.attributes,
           attributeSources: Object.fromEntries(Object.keys(patch.attributes).map((k) => [k, 'user'])),
         }),
-        ...(patch.imageId !== undefined && { image: patch.imageId ? imageOf(patch.imageId) : null }),
+        ...(patch.imageId !== undefined && photoFields(patch.imageId ? imageOf(patch.imageId) : null)),
         updatedAt: nextTime(),
       };
       garments.set(updated.id, updated);
@@ -168,12 +186,14 @@ export function installFakeApi() {
       const now = nextTime();
       const garment: Garment = {
         id,
+        type: null,
         name: null,
         attributes: {},
         attributeSources: {},
         fitNote: null,
         status: 'confirmed',
-        image: imageOf(nextId()),
+        tagsConfirmed: true,
+        ...photoFields(fields.image === undefined ? imageOf(nextId()) : fields.image),
         createdAt: now,
         updatedAt: now,
         ...fields,

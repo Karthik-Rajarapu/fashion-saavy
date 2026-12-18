@@ -11,11 +11,18 @@ const PROVIDER_TEXT = 'Request for student@example.com rejected: image unreadabl
 const PROPOSAL: GarmentProposal = {
   subject: 'garment',
   category: { value: 'top', confidence: 'high' },
+  type: { value: 'shirt', confidence: 'high' },
+  style: { value: 'western', confidence: 'high' },
   name: { value: 'White linen shirt', confidence: 'high' },
-  color: { value: 'White', confidence: 'high' },
-  pattern: { value: 'Solid', confidence: 'medium' },
-  material: { value: null, confidence: 'low' },
-  occasions: { value: ['college'], confidence: 'medium' },
+  primaryColour: { value: 'white', confidence: 'high' },
+  secondaryColour: { value: null, confidence: 'low' },
+  pattern: { value: 'solid', confidence: 'medium' },
+  fit: { value: 'regular', confidence: 'medium' },
+  length: { value: 'hip', confidence: 'medium' },
+  fabric: { value: null, confidence: 'low' },
+  fabricWeight: { value: 'light', confidence: 'medium' },
+  formality: { value: 2, confidence: 'medium' },
+  occasions: { value: ['college-day'], confidence: 'medium' },
 };
 
 /** An Interactions API response, as the wire format carries it. */
@@ -117,10 +124,15 @@ describe('Gemini garment extractor', () => {
     visit(GEMINI_PROPOSAL_SCHEMA);
   });
 
-  it('maps an "unknown" category back to no category', async () => {
-    const answer = { ...PROPOSAL, category: { value: 'unknown', confidence: 'low' } };
+  it('maps "unknown" back to null in every fixed-list field', async () => {
+    const fields = ['category', 'type', 'style', 'primaryColour', 'secondaryColour', 'pattern', 'fit', 'length', 'fabric', 'fabricWeight'];
+    const answer = { ...PROPOSAL, ...Object.fromEntries(fields.map((f) => [f, { value: 'unknown', confidence: 'low' }])) };
     const { extractor } = setup(async () => ok(interaction(JSON.stringify(answer))));
-    expect((await extractor.extract(JPEG)).proposal.category).toEqual({ value: null, confidence: 'low' });
+    const { proposal } = await extractor.extract(JPEG);
+    for (const field of fields) expect(proposal[field as keyof typeof proposal]).toEqual({ value: null, confidence: 'low' });
+    // Every fixed-list field offers "unknown"; formality is a nullable integer instead.
+    const properties = GEMINI_PROPOSAL_SCHEMA.properties as Record<string, { properties?: { value: { enum?: string[] } } }>;
+    for (const field of fields) expect(properties[field]?.properties?.value.enum).toContain('unknown');
   });
 
   it("ignores ambient Google settings, so the server's own key, endpoint and backend are always used", async () => {

@@ -45,7 +45,7 @@ Understand my style → Add my wardrobe → Ask for an outfit → Get a personal
 | Concept | Definition |
 |---|---|
 | **Style Profile** | The user's persistent fashion identity, established through an onboarding questionnaire ([ONBOARDING.md](ONBOARDING.md)). It is presented as a **summary**, not as raw answers. A fundamental change means **retaking the questionnaire**, not editing the identity casually. |
-| **Wardrobe** | The user's digital library of **garments** they own. Each garment has a category and type ([taxonomy](#garment-taxonomy-v1)) and structured attributes (style, color, pattern, silhouette, neckline, sleeve, rise, length, material, fit, occasion). AI proposes the attributes and the user confirms or corrects them. **User-confirmed data is authoritative.** A garment is assumed to fit the user unless the user says otherwise. |
+| **Wardrobe** | The user's digital library of **garments** they own. Each garment has a category and type ([taxonomy](#garment-taxonomy-v1)) and structured [attributes](#garment-attributes-v1). AI proposes the attributes and the user confirms or corrects them. **User-confirmed data is authoritative.** A garment is assumed to fit the user unless the user says otherwise. |
 | **Stylist** | The core intelligence. It combines **Style Profile + Wardrobe + Context + Feedback** into complete outfits from garments the user owns, explains why each outfit works, and supports **refinement**. |
 | **Outfit** | A coherent combination of the user's garments with a short styling rationale. It is shown as a flat-lay collage of the user's own garments, not as a generated image. |
 | **Refinement** | Changing part of an outfit ("keep everything, change the pants") without regenerating the whole thing. |
@@ -89,10 +89,32 @@ There are two levels: **category**, which is also the outfit slot, and **type**.
 | **Layer** | Jacket, Denim jacket, Blazer, Overshirt/Shacket, Cardigan, Coat, Nehru jacket, Shrug |
 | **Drape** | Dupatta, Stole/Scarf |
 
-- **Outfit composition:** (Top + Bottom) **or** One-piece is required. One Layer and one Drape are each optional.
+- **Outfit composition:** (Top + Bottom) **or** One-piece is required. One Layer and one Drape are each optional. A One-piece that is worn with a top (Saree, Dungarees) may also take one Top, such as a blouse with a saree or a T-shirt under dungarees.
 - **Indian wear is not a separate category.** Each garment has a `style` attribute instead: western, indian or fusion.
 - Categories are gender-neutral.
 - **Excluded in V1:** shoes, accessories (bags, jewellery, watches, belts, caps), innerwear, nightwear and swimwear.
+
+### Garment attributes (V1)
+
+Every attribute is optional. The user fills in what they know, and AI suggestions only fill empty fields.
+
+| Attribute | Values |
+|---|---|
+| Style | Western · Indian · Fusion |
+| Main colour, second colour | White · Cream · Beige · Brown · Black · Grey · Navy · Blue · Denim blue · Sky blue · Teal · Green · Olive · Mustard · Orange · Rust · Red · Maroon · Pink · Peach · Plum · Gold · Silver · Multicolour. The second colour is only for a piece where one stands out. |
+| Pattern | Solid · Print |
+| Fit | Relaxed · Regular · Fitted |
+| Length | Hip · Mid-thigh · Knee · Calf. Tops and One-pieces only. |
+| Fabric | Cotton · Linen · Denim · Silk · Wool · Synthetic · Blend · Not sure |
+| Fabric weight | Light · Medium · Heavy |
+| Formality | 1 (very casual) to 5 (formal) |
+| Occasions | Any of the [occasions](#occasions-v1) |
+
+- **Confirmed tags:** a garment's tags are confirmed once the user saves them. Until then a garment may have no category, for example one moved from the old Ethnic category.
+
+### Occasions (V1)
+
+One list is shared by the questionnaire ([screen 2](ONBOARDING.md#questionnaire)), garment tags and the Stylist: Hanging out · College day · Lab day · College fest · Ethnic day · Date/dinner · Festival · Family function · Interview.
 
 ## Feedback rules
 
@@ -148,7 +170,5 @@ Users complete onboarding, build a usable wardrobe, request several outfits, ref
 
 These are not yet decided. Don't invent answers for them in code; raise them instead.
 
-- **Pieces worn under a One-piece:** the composition rule has no place for a blouse with a saree or a T-shirt under dungarees. Is an optional Top allowed with a One-piece?
 - **Apple accounts on Android:** someone who signs up with Apple on an iPhone has no way to sign in on Android. Is that acceptable for V1?
 - **Backdating Worn:** how many days back counts as a "recent" date?
-- **Garment occasions:** should a garment's occasions use the same list as the questionnaire's "What do you dress for most?"

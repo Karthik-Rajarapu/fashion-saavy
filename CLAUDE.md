@@ -45,7 +45,7 @@ If the code and the docs disagree, don't silently pick one. Point out the discre
 - **Mobile:**
   - Screens in `app/` stay thin, and features live in `src/features/*`.
   - Server data goes through TanStack Query hooks in `src/api/`, not a duplicate global store.
-  - Native APIs (permissions, secure storage, media, notifications) are wrapped in `src/platform/*`.
+  - Native APIs (permissions, secure storage, media) are wrapped in `src/platform/*`.
 - Keep domain logic pure and testable, with I/O kept at the edges.
 - Match the existing style and naming. Keep comments for the non-obvious *why*.
 - UI should be visual, personal and accessible (see UX.md). Build on the project's own design tokens and components, and don't introduce generic dashboard-style UI kits.
@@ -54,7 +54,7 @@ If the code and the docs disagree, don't silently pick one. Point out the discre
 ## Avoid speculative implementation
 
 - Build only what the current task needs. Don't add placeholder modules, empty folders, unused abstractions or "future-proof" config.
-- Don't scaffold features that are out of scope (shopping, shoes, generated outfit images, a web client) or that come ahead of the core loop.
+- Don't scaffold features that are out of scope (shopping, shoes and accessories, generated outfit images, a web client) or that come ahead of the core loop.
 - Create a planned folder from ARCHITECTURE.md §3 only when you write real code for it.
 
 ## Keeping changes focused
@@ -79,7 +79,7 @@ If the code and the docs disagree, don't silently pick one. Point out the discre
 - Server secrets live only in server environment variables. **Nothing in the mobile app is secret.** `EXPO_PUBLIC_*` and the JS bundle are extractable, so never put API keys, AI keys or storage credentials there.
 - Session tokens live only in expo-secure-store, never in AsyncStorage or logs.
 - Media stays in private storage behind short-lived signed URLs, and EXIF is stripped server-side.
-- Request permissions (camera, photos, notifications) in context with clear purpose strings, never up front. Handle denial gracefully.
+- Request permissions (camera, photos) in context with clear purpose strings, never up front. Handle denial gracefully.
 - Try-On camera frames never leave the device.
 - Treat user free text and AI output as untrusted. Never log image bytes, personal free text or secrets.
 - Account deletion must remove all user data and media, and it must be available in the app.
@@ -105,8 +105,11 @@ Keep docs concise. Don't copy content between them; link instead.
 ## Do not change without explicit approval
 
 - **The platform:** native React Native + Expo app for Android and iOS, Expo Router, and a separate API server. No web/PWA client, no switch to another mobile framework, no bare/ejected native workflow.
-- Product scope and non-goals (PRODUCT.md), including shopping, shoes, generated outfit photography and photorealistic try-on
-- Saved-outfit retention rules (30-day default, 45-day maximum, about 7-day reminder)
+- Product scope and non-goals (PRODUCT.md), including shopping, shoes and accessories, generated outfit photography and photorealistic try-on
+- The 18+ minimum age, checked on the server before any account exists
+- The V1 garment taxonomy (PRODUCT.md)
+- No celebrity or creator content
+- Saved-outfit retention rules (30-day default, 45-day maximum, in-app reminder)
 - The rules that user-confirmed data is authoritative and that the style profile changes only through a questionnaire retake
 - The feedback signal set (Love, Okay, Not for me, Worn)
 - The core backend stack (PostgreSQL + Drizzle, pg-boss, S3-compatible private storage), the auth approach, or the AI provider

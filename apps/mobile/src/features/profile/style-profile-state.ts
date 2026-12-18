@@ -25,5 +25,6 @@ export const EXAMPLE_STYLE_PROFILE: StyleProfileSummary = {
     { label: 'Colours', value: 'Earth tones, indigo, an accent of rust' },
     { label: 'Comfort', value: 'Breathable fabrics, nothing too fitted' },
   ],
-  dressesFor: ['College', 'Weekends', 'Festive'],
+  // Labels from the shared occasion list (packages/contracts, occasions.ts).
+  dressesFor: ['College day', 'Hanging out', 'Festival'],
 };

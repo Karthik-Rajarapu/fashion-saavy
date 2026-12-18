@@ -1,7 +1,10 @@
-import { readdir } from 'node:fs/promises';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { eq } from 'drizzle-orm';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ApiErrorResponseSchema, GarmentSchema, ImageUploadTicketSchema } from '@fashion-saavy/contracts';
+import { garmentImages } from '../modules/wardrobe/infrastructure/schema';
 import { signToken } from '../platform/storage/signing';
 import { createTestServer, samplePhoto, type Session } from '../test/harness';
 
@@ -58,6 +61,8 @@ describe('photo upload and storage', () => {
       (await server.request('POST', '/v1/garments', { cookie: ALICE, body: { category: 'top', imageId } })).body,
     );
     expect(garment.image?.id).toBe(imageId);
+    // No cutout exists yet (background removal isn't built), so the original photo is what the app shows.
+    expect(garment).toMatchObject({ originalImageUrl: garment.image!.displayUrl, cutoutImageUrl: null, cutoutStatus: 'pending' });
 
     const display = await fetchBytes(garment.image!.displayUrl);
     expect(display.status).toBe(200);
@@ -183,6 +188,26 @@ describe('photo upload and storage', () => {
     expect(replaced.image?.id).toBe(second);
     expect((await fetchBytes(oldUrl)).status).toBe(404);
     expect(await storedFiles()).toHaveLength(2);
+
+    expect((await server.request('DELETE', `/v1/garments/${garment.id}`, { cookie: ALICE })).status).toBe(204);
+    expect(await storedFiles()).toHaveLength(0);
+  });
+
+  it('serves a finished cutout through a signed link, and deletes it with the garment', async () => {
+    const imageId = await server.uploadPhoto(ALICE, await samplePhoto());
+    // Stands in for the background-removal job (not built yet): a stored cutout, marked done. Local storage only
+    // accepts .jpg keys today; the job will need a format with transparency (ARCHITECTURE.md §10).
+    const cutoutKey = `users/${alice.userId}/garment-images/${imageId}/cutout.jpg`;
+    await mkdir(dirname(join(server.uploadsDir, cutoutKey)), { recursive: true });
+    await writeFile(join(server.uploadsDir, cutoutKey), await samplePhoto());
+    await server.db.update(garmentImages).set({ cutoutKey, cutoutStatus: 'done' }).where(eq(garmentImages.id, imageId));
+
+    const garment = GarmentSchema.parse(
+      (await server.request('POST', '/v1/garments', { cookie: ALICE, body: { category: 'top', imageId } })).body,
+    );
+    expect(garment.cutoutStatus).toBe('done');
+    expect((await fetchBytes(garment.cutoutImageUrl!)).status).toBe(200);
+    expect(await storedFiles()).toHaveLength(3); // display + thumbnail + cutout
 
     expect((await server.request('DELETE', `/v1/garments/${garment.id}`, { cookie: ALICE })).status).toBe(204);
     expect(await storedFiles()).toHaveLength(0);

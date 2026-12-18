@@ -16,7 +16,7 @@ it('keeps sessions, garments and their photos across a server restart', async ()
     const { cookie } = await first.signIn('alice@example.com');
     const imageId = await first.uploadPhoto(cookie, await samplePhoto());
     const created = GarmentSchema.parse(
-      (await first.request('POST', '/v1/garments', { cookie, body: { category: 'dress', name: 'Kept', imageId } })).body,
+      (await first.request('POST', '/v1/garments', { cookie, body: { category: 'one-piece', name: 'Kept', imageId } })).body,
     );
     await first.close();
 
@@ -25,7 +25,7 @@ it('keeps sessions, garments and their photos across a server restart', async ()
       // The same session cookie still works: sessions live in the database, not in process memory.
       const list = ListGarmentsResponseSchema.parse((await second.request('GET', '/v1/garments', { cookie })).body);
       expect(list.garments).toHaveLength(1);
-      expect(list.garments[0]).toMatchObject({ id: created.id, name: 'Kept', category: 'dress' });
+      expect(list.garments[0]).toMatchObject({ id: created.id, name: 'Kept', category: 'one-piece' });
 
       const photo = await second.app.request(list.garments[0]!.image!.displayUrl);
       expect(photo.status).toBe(200);

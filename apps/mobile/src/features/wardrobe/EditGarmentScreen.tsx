@@ -12,10 +12,17 @@ import { GarmentForm, type GarmentFormValues } from './GarmentForm';
 function toFormValues(g: Garment): GarmentFormValues {
   return {
     category: g.category,
+    type: g.type,
     name: g.name ?? '',
-    color: g.attributes.color ?? '',
-    pattern: g.attributes.pattern ?? '',
-    material: g.attributes.material ?? '',
+    style: g.attributes.style ?? null,
+    primaryColour: g.attributes.primaryColour ?? null,
+    secondaryColour: g.attributes.secondaryColour ?? null,
+    pattern: g.attributes.pattern ?? null,
+    fit: g.attributes.fit ?? null,
+    length: g.attributes.length ?? null,
+    fabric: g.attributes.fabric ?? null,
+    fabricWeight: g.attributes.fabricWeight ?? null,
+    formality: g.attributes.formality ?? null,
     occasions: g.attributes.occasions ?? [],
     fitNote: g.fitNote ?? '',
   };
@@ -54,7 +61,10 @@ export function EditGarmentScreen({ id }: { id: string }) {
         error={update.isError ? errorMessage(update.error) : null}
         onCancel={() => router.back()}
         // Attributes replace the whole set, and cleared fields are sent as null so they are really removed.
-        onSubmit={({ photo, ...fields }) => update.mutate({ patch: fields, photo }, { onSuccess: () => router.back() })}
+        // Saving the form is the user's review of the tags, so they count as confirmed.
+        onSubmit={({ photo, ...fields }) =>
+          update.mutate({ patch: { ...fields, tagsConfirmed: true }, photo }, { onSuccess: () => router.back() })
+        }
       />
     </Screen>
   );

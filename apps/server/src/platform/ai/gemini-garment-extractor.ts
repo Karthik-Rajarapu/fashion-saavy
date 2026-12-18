@@ -1,12 +1,13 @@
 import { GoogleGenAI } from '@google/genai';
-import { GARMENT_CATEGORIES, GARMENT_OCCASIONS } from '@fashion-saavy/contracts';
+import { OCCASIONS } from '@fashion-saavy/contracts';
 import {
   ExtractionError,
   GarmentProposalSchema,
+  PROPOSAL_ENUMS,
   type GarmentAttributeExtractor,
   type GarmentProposal,
 } from './garment-attributes';
-import { GARMENT_ATTRIBUTES_PROMPT as PROMPT } from './prompts/garment-attributes.v1';
+import { GARMENT_ATTRIBUTES_PROMPT as PROMPT } from './prompts/garment-attributes.v2';
 
 type Options = {
   apiKey: string;
@@ -24,8 +25,10 @@ const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com';
 /** Thinking counts toward this cap; a short structured answer needs far less. */
 const MAX_OUTPUT_TOKENS = 2048;
 
-/** Only "unknown" for a missing category; see GEMINI_PROPOSAL_SCHEMA. */
-const UNKNOWN_CATEGORY = 'unknown';
+/** Stands for null in fixed-list fields; see GEMINI_PROPOSAL_SCHEMA. */
+const UNKNOWN = 'unknown';
+
+const ENUM_FIELDS = Object.keys(PROPOSAL_ENUMS) as (keyof typeof PROPOSAL_ENUMS)[];
 
 const confidence = { type: 'string', enum: ['high', 'medium', 'low'] };
 const proposed = (value: Record<string, unknown>) => ({
@@ -35,30 +38,31 @@ const proposed = (value: Record<string, unknown>) => ({
   additionalProperties: false,
 });
 const optionalText = { type: ['string', 'null'] };
+const optionalEnum = (values: readonly string[]) => ({ type: 'string', enum: [...values, UNKNOWN] });
 
 /**
  * GarmentProposalSchema, written in the JSON Schema subset Google documents for structured output. Nullable values
- * use type arrays, the documented form. A nullable enum isn't documented, so a missing category is the enum value
- * "unknown" (mapped back to null), and "no occasions" is an empty list. The decoded answer is still validated with
- * GarmentProposalSchema: Google states the output is valid JSON, not that its values are right.
+ * use type arrays, the documented form. A nullable enum isn't documented, so a missing fixed-list value is the enum
+ * value "unknown" (mapped back to null), and "no occasions" is an empty list. Range keywords aren't in the subset, so
+ * formality's 1–5 range is stated in the prompt. The decoded answer is still validated with GarmentProposalSchema:
+ * Google states the output is valid JSON, not that its values are right.
  */
 export const GEMINI_PROPOSAL_SCHEMA = {
   type: 'object',
   properties: {
     subject: { type: 'string', enum: ['garment', 'shoes', 'other'] },
-    category: proposed({ type: 'string', enum: [...GARMENT_CATEGORIES, UNKNOWN_CATEGORY] }),
+    ...Object.fromEntries(ENUM_FIELDS.map((field) => [field, proposed(optionalEnum(PROPOSAL_ENUMS[field]))])),
     name: proposed(optionalText),
-    color: proposed(optionalText),
-    pattern: proposed(optionalText),
-    material: proposed(optionalText),
-    occasions: proposed({ type: 'array', items: { type: 'string', enum: [...GARMENT_OCCASIONS] } }),
+    formality: proposed({ type: ['integer', 'null'] }),
+    occasions: proposed({ type: 'array', items: { type: 'string', enum: [...OCCASIONS] } }),
   },
-  required: ['subject', 'category', 'name', 'color', 'pattern', 'material', 'occasions'],
+  required: ['subject', ...ENUM_FIELDS, 'name', 'formality', 'occasions'],
   additionalProperties: false,
 };
 
 /** Told to the model alongside the shared prompt, because of the schema differences above. */
-const SCHEMA_NOTE = 'For category, use "unknown" instead of null. For occasions, use an empty list instead of null.';
+const SCHEMA_NOTE =
+  'For fields with a fixed list of values, use "unknown" instead of null. For occasions, use an empty list instead of null.';
 
 const fail = (category: string, status: number | null = null) =>
   new ExtractionError({ provider: 'gemini', category, status });
@@ -79,8 +83,11 @@ function toExtractionError(error: unknown): ExtractionError {
 }
 
 function toProposal(value: unknown): GarmentProposal {
-  const answer = value as { category?: { value?: unknown } } | null;
-  if (answer?.category?.value === UNKNOWN_CATEGORY) answer.category.value = null;
+  const answer = value as Record<string, { value?: unknown } | undefined> | null;
+  for (const field of ENUM_FIELDS) {
+    const entry = answer?.[field];
+    if (entry?.value === UNKNOWN) entry.value = null;
+  }
   return GarmentProposalSchema.parse(answer);
 }
 
@@ -103,7 +110,7 @@ export function createGeminiGarmentExtractor({ apiKey, model, timeoutMs, fetch }
     provider: 'gemini',
     processorName: 'Google',
     model,
-    promptVersion: `${PROMPT.version}+gemini-schema.1`,
+    promptVersion: `${PROMPT.version}+gemini-schema.2`,
     async extract(jpeg) {
       // The SDK's own timeout applies per attempt and a request signal doesn't stop its retry loop, so the total
       // budget (retry and backoff included) is enforced here. A call still running at the deadline is abandoned.

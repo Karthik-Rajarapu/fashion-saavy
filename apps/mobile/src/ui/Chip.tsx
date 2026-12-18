@@ -6,15 +6,18 @@ const CHIP_HEIGHT = 40;
 
 type Props = {
   label: string;
+  /** For screen readers, when the visible label needs its context (e.g. which of two colour pickers). */
+  accessibilityLabel?: string;
   selected: boolean;
   onPress: () => void;
 };
 
 /** A selectable filter or option. Selection is shown by fill and weight, never by colour alone. */
-export function Chip({ label, selected, onPress }: Props) {
+export function Chip({ label, accessibilityLabel, selected, onPress }: Props) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ selected }}
       onPress={onPress}
       // The chip is drawn 40 tall; the slop brings the touch target to the 48 minimum.

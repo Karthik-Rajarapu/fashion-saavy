@@ -1,5 +1,18 @@
 import { z } from 'zod';
-import { GARMENT_CATEGORIES, GARMENT_OCCASIONS } from '@fashion-saavy/contracts';
+import {
+  FORMALITY_MAX,
+  FORMALITY_MIN,
+  GARMENT_CATEGORIES,
+  GARMENT_COLOURS,
+  GARMENT_FABRIC_WEIGHTS,
+  type GARMENT_FABRICS,
+  GARMENT_FITS,
+  GARMENT_LENGTHS,
+  GARMENT_PATTERNS,
+  GARMENT_STYLES,
+  GARMENT_TYPE_VALUES,
+  OCCASIONS,
+} from '@fashion-saavy/contracts';
 
 /*
  * The garment-attribute extraction port (ARCHITECTURE.md §7). Provider adapters implement it; the wardrobe module
@@ -7,6 +20,26 @@ import { GARMENT_CATEGORIES, GARMENT_OCCASIONS } from '@fashion-saavy/contracts'
  */
 
 const Confidence = z.enum(['high', 'medium', 'low']);
+
+/** Every fabric except "unsure": the model leaves the value null instead. */
+const PROPOSED_FABRICS = ['cotton', 'linen', 'denim', 'silk', 'wool', 'synthetic', 'blend'] as const satisfies readonly Exclude<
+  (typeof GARMENT_FABRICS)[number],
+  'unsure'
+>[];
+
+/** The fixed-list fields of a proposal and their values, from the shared contract. */
+export const PROPOSAL_ENUMS = {
+  category: GARMENT_CATEGORIES,
+  type: GARMENT_TYPE_VALUES,
+  style: GARMENT_STYLES,
+  primaryColour: GARMENT_COLOURS,
+  secondaryColour: GARMENT_COLOURS,
+  pattern: GARMENT_PATTERNS,
+  fit: GARMENT_FITS,
+  length: GARMENT_LENGTHS,
+  fabric: PROPOSED_FABRICS,
+  fabricWeight: GARMENT_FABRIC_WEIGHTS,
+} as const;
 
 /** One proposed value with the model's own confidence. `value` is null when the photo doesn't show it. */
 const proposed = <T extends z.ZodType>(value: T) => z.object({ value: value.nullable(), confidence: Confidence }).strict();
@@ -19,12 +52,19 @@ export const GarmentProposalSchema = z
   .object({
     /** What the photo shows. Only "garment" leads to suggestions. */
     subject: z.enum(['garment', 'shoes', 'other']),
-    category: proposed(z.enum(GARMENT_CATEGORIES)),
+    category: proposed(z.enum(PROPOSAL_ENUMS.category)),
+    type: proposed(z.enum(PROPOSAL_ENUMS.type)),
+    style: proposed(z.enum(PROPOSAL_ENUMS.style)),
     name: proposed(z.string()),
-    color: proposed(z.string()),
-    pattern: proposed(z.string()),
-    material: proposed(z.string()),
-    occasions: proposed(z.array(z.enum(GARMENT_OCCASIONS))),
+    primaryColour: proposed(z.enum(PROPOSAL_ENUMS.primaryColour)),
+    secondaryColour: proposed(z.enum(PROPOSAL_ENUMS.secondaryColour)),
+    pattern: proposed(z.enum(PROPOSAL_ENUMS.pattern)),
+    fit: proposed(z.enum(PROPOSAL_ENUMS.fit)),
+    length: proposed(z.enum(PROPOSAL_ENUMS.length)),
+    fabric: proposed(z.enum(PROPOSAL_ENUMS.fabric)),
+    fabricWeight: proposed(z.enum(PROPOSAL_ENUMS.fabricWeight)),
+    formality: proposed(z.number().int().min(FORMALITY_MIN).max(FORMALITY_MAX)),
+    occasions: proposed(z.array(z.enum(OCCASIONS))),
   })
   .strict();
 export type GarmentProposal = z.infer<typeof GarmentProposalSchema>;

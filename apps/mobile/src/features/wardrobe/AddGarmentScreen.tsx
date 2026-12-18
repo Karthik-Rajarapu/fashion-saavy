@@ -43,10 +43,14 @@ export function AddGarmentScreen() {
         submitting={create.isPending}
         error={create.isError ? errorMessage(create.error) : null}
         onCancel={() => router.back()}
-        onSubmit={({ photo, name, fitNote, ...rest }) => {
+        // Saving the form is the user's review of the tags, so they count as confirmed.
+        onSubmit={({ photo, type, name, fitNote, ...rest }) => {
           if (!photo) return;
           create.mutate(
-            { photo, draft: { ...rest, ...(name && { name }), ...(fitNote && { fitNote }) } },
+            {
+              photo,
+              draft: { ...rest, ...(type && { type }), ...(name && { name }), ...(fitNote && { fitNote }), tagsConfirmed: true },
+            },
             { onSuccess: () => router.dismissTo('/wardrobe') },
           );
         }}
