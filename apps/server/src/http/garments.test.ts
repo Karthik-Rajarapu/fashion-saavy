@@ -34,19 +34,37 @@ async function createGarment(user: string, body: Record<string, unknown> = { cat
 describe('creating and reading garments', () => {
   it('creates a confirmed garment whose attributes are all user-sourced, and lists it', async () => {
     const created = await createGarment(ALICE, {
-      category: 'ethnic',
-      name: 'Indigo kurta',
-      attributes: { color: 'Indigo', occasions: ['festive', 'college'] },
+      category: 'top',
+      type: 'kurta-kurti',
+      name: 'Navy kurta',
+      attributes: {
+        style: 'indian',
+        primaryColour: 'navy',
+        secondaryColour: 'gold',
+        pattern: 'print',
+        fit: 'regular',
+        length: 'knee',
+        fabric: 'cotton',
+        fabricWeight: 'light',
+        formality: 3,
+        occasions: ['festival', 'college-day'],
+      },
+      tagsConfirmed: true,
     });
 
     expect(created).toMatchObject({
-      category: 'ethnic',
-      name: 'Indigo kurta',
-      attributes: { color: 'Indigo', occasions: ['festive', 'college'] },
-      attributeSources: { color: 'user', occasions: 'user' },
+      category: 'top',
+      type: 'kurta-kurti',
+      name: 'Navy kurta',
+      attributes: { style: 'indian', primaryColour: 'navy', length: 'knee', formality: 3, occasions: ['festival', 'college-day'] },
+      attributeSources: { style: 'user', primaryColour: 'user', formality: 'user', occasions: 'user' },
       fitNote: null,
       status: 'confirmed',
+      tagsConfirmed: true,
       image: null,
+      originalImageUrl: null,
+      cutoutImageUrl: null,
+      cutoutStatus: null,
     });
 
     const list = ListGarmentsResponseSchema.parse((await server.request('GET', '/v1/garments', { cookie: ALICE })).body);
@@ -54,6 +72,10 @@ describe('creating and reading garments', () => {
 
     const one = await server.request('GET', `/v1/garments/${created.id}`, { cookie: ALICE });
     expect(GarmentSchema.parse(one.body)).toEqual(created);
+  });
+
+  it('leaves the tags unconfirmed unless the user confirms them, and with no type unless one is given', async () => {
+    expect(await createGarment(ALICE, { category: 'drape' })).toMatchObject({ category: 'drape', type: null, tagsConfirmed: false });
   });
 
   it('lists newest first', async () => {
@@ -67,10 +89,16 @@ describe('creating and reading garments', () => {
   it.each([
     ['a missing category', {}],
     ['shoes, which are out of scope for V1', { category: 'shoes' }],
+    ['a category from before the V1 taxonomy', { category: 'ethnic' }],
+    ['a type from another category', { category: 'bottom', type: 'saree' }],
+    ['a length on a bottom', { category: 'bottom', attributes: { length: 'knee' } }],
+    ['a colour outside the V1 list', { category: 'top', attributes: { primaryColour: 'indigo' } }],
+    ['a formality outside 1–5', { category: 'top', attributes: { formality: 6 } }],
+    ['a fractional formality', { category: 'top', attributes: { formality: 2.5 } }],
     ['an unknown field such as an owner override', { category: 'top', ownerId: '22222222-2222-4222-8222-222222222222' }],
     ['an over-long name', { category: 'top', name: 'x'.repeat(81) }],
-    ['a blank attribute', { category: 'top', attributes: { color: '   ' } }],
-    ['an unknown occasion', { category: 'top', attributes: { occasions: ['gym'] } }],
+    ['a free-text attribute from before the V1 taxonomy', { category: 'top', attributes: { color: 'Indigo' } }],
+    ['an occasion from before the shared list', { category: 'top', attributes: { occasions: ['festive'] } }],
     ['a malformed image id', { category: 'top', imageId: 'not-a-uuid' }],
   ])('rejects %s with validation_failed', async (_case, body) => {
     const res = await server.request('POST', '/v1/garments', { cookie: ALICE, body });
@@ -103,7 +131,7 @@ describe('updating and deleting', () => {
 
     const res = await server.request('PATCH', `/v1/garments/${created.id}`, {
       cookie: ALICE,
-      body: { category: 'layer', fitNote: null, attributes: { pattern: 'Checked' } },
+      body: { category: 'layer', fitNote: null, attributes: { pattern: 'print' } },
     });
 
     expect(res.status).toBe(200);
@@ -112,7 +140,7 @@ describe('updating and deleting', () => {
       category: 'layer',
       name: 'Old',
       fitNote: null,
-      attributes: { pattern: 'Checked' },
+      attributes: { pattern: 'print' },
       attributeSources: { pattern: 'user' },
     });
     expect(Date.parse(updated.updatedAt)).toBeGreaterThanOrEqual(Date.parse(created.updatedAt));
@@ -121,11 +149,32 @@ describe('updating and deleting', () => {
   it('rejects an empty update and invalid values', async () => {
     const created = await createGarment(ALICE);
 
-    for (const body of [{}, { category: 'shoes' }, { status: 'draft' }]) {
+    for (const body of [{}, { category: 'shoes' }, { category: null }, { status: 'draft' }]) {
       const res = await server.request('PATCH', `/v1/garments/${created.id}`, { cookie: ALICE, body });
       expect(res.status).toBe(400);
       expect(errorCode(res.body)).toBe('validation_failed');
     }
+  });
+
+  it('checks the taxonomy rules against the garment as it would be saved, not the patch alone', async () => {
+    const dress = await createGarment(ALICE, { category: 'one-piece', type: 'saree', attributes: { length: 'calf' } });
+
+    for (const body of [
+      { category: 'bottom' }, // the saree type and the length no longer fit
+      { category: 'bottom', type: null }, // the length still doesn't
+      { type: 'jeans' },
+    ]) {
+      const res = await server.request('PATCH', `/v1/garments/${dress.id}`, { cookie: ALICE, body });
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(errorCode(res.body)).toBe('validation_failed');
+    }
+
+    const moved = await server.request('PATCH', `/v1/garments/${dress.id}`, {
+      cookie: ALICE,
+      body: { category: 'bottom', type: 'palazzo', attributes: {}, tagsConfirmed: true },
+    });
+    expect(moved.status).toBe(200);
+    expect(GarmentSchema.parse(moved.body)).toMatchObject({ category: 'bottom', type: 'palazzo', attributes: {}, tagsConfirmed: true });
   });
 
   it('deletes a garment', async () => {

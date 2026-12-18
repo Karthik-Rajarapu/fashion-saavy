@@ -10,7 +10,7 @@ import { Chip } from '../../ui/Chip';
 import { Rule } from '../../ui/Rule';
 import { Screen } from '../../ui/Screen';
 import { colors, gutter, radii, space } from '../../ui/tokens';
-import { CATEGORY_LABELS, pieceCount } from './wardrobe-state';
+import { CATEGORY_LABELS, categoryLabel, pieceCount } from './wardrobe-state';
 
 const STARTER_PIECES = [
   { title: 'The top you reach for most', note: 'A tee, shirt or kurti you wear without thinking.' },
@@ -20,7 +20,7 @@ const STARTER_PIECES = [
   { title: 'Something for occasions', note: 'What you would wear to a wedding or a dinner out.' },
 ] as const;
 
-const SLOT_LABELS = ['Top', 'Bottom', 'Layer', 'Ethnic', 'Occasion', 'Any'] as const;
+const SLOT_LABELS = ['Top', 'Bottom', 'One-piece', 'Layer', 'Drape', 'Any'] as const;
 
 type Filter = 'all' | GarmentCategory;
 
@@ -91,7 +91,7 @@ export function WardrobeScreen() {
 }
 
 function GarmentTile({ garment, onPress }: { garment: Garment; onPress: () => void }) {
-  const category = CATEGORY_LABELS[garment.category].singular;
+  const category = categoryLabel(garment.category);
   const title = garment.name ?? category;
   return (
     <Pressable

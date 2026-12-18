@@ -64,11 +64,17 @@ describe('garment suggestions', () => {
     expect(GarmentSuggestionsResponseSchema.parse(res.body)).toEqual({
       suggestions: {
         category: 'top',
+        type: 'shirt',
+        style: 'western',
         name: 'White linen shirt',
-        color: 'White',
-        pattern: 'Solid',
-        // Medium-confidence material is left out (SAMPLE_PROPOSAL).
-        occasions: ['college', 'everyday'],
+        primaryColour: 'white',
+        pattern: 'solid',
+        fit: 'regular',
+        length: 'hip',
+        // Medium-confidence fabric is left out (SAMPLE_PROPOSAL).
+        fabricWeight: 'light',
+        formality: 2,
+        occasions: ['college-day', 'hangout'],
       },
       unsupported: null,
     });
@@ -211,11 +217,17 @@ describe('garment suggestions', () => {
       (
         await server.request('POST', '/v1/garments', {
           cookie: alice.cookie,
-          body: { category: 'top', attributes: { color: 'Ivory' }, imageId },
+          body: { category: 'top', attributes: { primaryColour: 'cream' }, imageId, tagsConfirmed: true },
         })
       ).body,
     );
-    expect(saved).toMatchObject({ status: 'confirmed', attributes: { color: 'Ivory' }, attributeSources: { color: 'user' } });
+    expect(saved).toMatchObject({
+      status: 'confirmed',
+      type: null,
+      tagsConfirmed: true,
+      attributes: { primaryColour: 'cream' },
+      attributeSources: { primaryColour: 'user' },
+    });
   });
 
   it('retries a request whose server process was lost mid-call', async () => {
@@ -268,7 +280,7 @@ describe('garment suggestions with AI off', () => {
     expect(res.status).toBe(503);
     expect(errorCode(res.body)).toBe('unavailable');
 
-    const saved = await off.request('POST', '/v1/garments', { cookie: carol.cookie, body: { category: 'dress', imageId } });
+    const saved = await off.request('POST', '/v1/garments', { cookie: carol.cookie, body: { category: 'one-piece', imageId } });
     expect(saved.status).toBe(201);
   });
 });

@@ -1,4 +1,9 @@
-import { GarmentSuggestionsResponseSchema, type GarmentSuggestionsResponse } from '@fashion-saavy/contracts';
+import {
+  GarmentSuggestionsResponseSchema,
+  isTypeOfCategory,
+  LENGTH_CATEGORIES,
+  type GarmentSuggestionsResponse,
+} from '@fashion-saavy/contracts';
 import type { GarmentProposal } from '../../../platform/ai';
 
 type Proposed<T> = { value: T | null; confidence: 'high' | 'medium' | 'low' };
@@ -15,8 +20,11 @@ function text(value: string | null, max: number): string | undefined {
 
 /**
  * Turns the model's proposal into suggestions the user can review. The model proposes; this decides what is shown:
- * only supported garments, only confident values, material only when certain (it is rarely visible in a photo), and
- * only values the shared contract accepts. The result is validated against that contract before it leaves.
+ * - only supported garments, and only confident values;
+ * - a type only together with its category, and only when it belongs to it;
+ * - length only for tops and one-pieces, a second colour only when it differs from the first;
+ * - fabric only when certain (it is rarely visible in a photo).
+ * The result is validated against the shared contract before it leaves.
  */
 export function toSuggestions(proposal: GarmentProposal): GarmentSuggestionsResponse {
   if (proposal.subject !== 'garment') {
@@ -24,21 +32,31 @@ export function toSuggestions(proposal: GarmentProposal): GarmentSuggestionsResp
   }
 
   const category = confident(proposal.category);
-  const name = text(confident(proposal.name), 80);
-  const color = text(confident(proposal.color), 40);
-  const pattern = text(confident(proposal.pattern), 40);
-  const material = text(confident(proposal.material, 'high'), 40);
+  const proposedType = confident(proposal.type);
+  const type = category && proposedType && isTypeOfCategory(category, proposedType) ? proposedType : null;
+  const hasLength = category !== null && (LENGTH_CATEGORIES as readonly string[]).includes(category);
+  const primaryColour = confident(proposal.primaryColour);
+  const secondaryColour = confident(proposal.secondaryColour);
   const occasions = [...new Set(confident(proposal.occasions) ?? [])];
 
+  const suggestions = {
+    category,
+    type,
+    style: confident(proposal.style),
+    name: text(confident(proposal.name), 80),
+    primaryColour,
+    secondaryColour: primaryColour && secondaryColour !== primaryColour ? secondaryColour : null,
+    pattern: confident(proposal.pattern),
+    fit: confident(proposal.fit),
+    length: hasLength ? confident(proposal.length) : null,
+    fabric: confident(proposal.fabric, 'high'),
+    fabricWeight: confident(proposal.fabricWeight),
+    formality: confident(proposal.formality),
+    occasions: occasions.length > 0 ? occasions : null,
+  };
+
   return GarmentSuggestionsResponseSchema.parse({
-    suggestions: {
-      ...(category && { category }),
-      ...(name && { name }),
-      ...(color && { color }),
-      ...(pattern && { pattern }),
-      ...(material && { material }),
-      ...(occasions.length > 0 && { occasions }),
-    },
+    suggestions: Object.fromEntries(Object.entries(suggestions).filter(([, value]) => value !== null && value !== undefined)),
     unsupported: null,
   });
 }

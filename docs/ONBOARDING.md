@@ -9,7 +9,7 @@ Nine screens, about 2–3 minutes. Progress is shown and the user can always go 
 | # | Question | Input | Options |
 |---|---|---|---|
 | 1 | Which section do you usually shop from? | Pick one | Menswear · Womenswear · Both |
-| 2 | What do you dress for most? | Pick any | College · Work/Internship · Hanging out · Dates · Festivals & functions · Gym/Sports · Travel |
+| 2 | What do you dress for most? | Pick any | The [shared occasion list](PRODUCT.md#occasions-v1), also used for garment tags and by the Stylist |
 | 3 | Pick the vibes that feel like you | Image grid, up to 3 | Minimal · Streetwear · Smart/Classic · Korean · Sporty/Athleisure · Traditional · Fusion · Y2K · Boho · Edgy |
 | 4 | This or that | One pick per pair | Relaxed / Fitted · Neutrals / Colour · Plain / Prints · Layered / Simple · Western / Indian |
 | 5 | How do you like things to fit? | Pick one | Oversized · Relaxed · Regular · Slim |

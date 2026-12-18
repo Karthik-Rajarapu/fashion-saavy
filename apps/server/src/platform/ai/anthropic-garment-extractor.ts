@@ -6,7 +6,7 @@ import {
   type GarmentAttributeExtractor,
   type GarmentProposal,
 } from './garment-attributes';
-import { GARMENT_ATTRIBUTES_PROMPT as PROMPT } from './prompts/garment-attributes.v1';
+import { GARMENT_ATTRIBUTES_PROMPT as PROMPT } from './prompts/garment-attributes.v2';
 
 type Options = {
   apiKey: string;

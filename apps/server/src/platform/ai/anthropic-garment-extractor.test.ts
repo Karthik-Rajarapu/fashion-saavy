@@ -11,11 +11,18 @@ const PROVIDER_TEXT = 'Request rejected for user student@example.com: image unre
 const PROPOSAL: GarmentProposal = {
   subject: 'garment',
   category: { value: 'top', confidence: 'high' },
+  type: { value: 'shirt', confidence: 'high' },
+  style: { value: 'western', confidence: 'high' },
   name: { value: 'White linen shirt', confidence: 'high' },
-  color: { value: 'White', confidence: 'high' },
-  pattern: { value: 'Solid', confidence: 'medium' },
-  material: { value: null, confidence: 'low' },
-  occasions: { value: ['college'], confidence: 'medium' },
+  primaryColour: { value: 'white', confidence: 'high' },
+  secondaryColour: { value: null, confidence: 'low' },
+  pattern: { value: 'solid', confidence: 'medium' },
+  fit: { value: 'regular', confidence: 'medium' },
+  length: { value: 'hip', confidence: 'medium' },
+  fabric: { value: null, confidence: 'low' },
+  fabricWeight: { value: 'light', confidence: 'medium' },
+  formality: { value: 2, confidence: 'medium' },
+  occasions: { value: ['college-day'], confidence: 'medium' },
 };
 
 const message = (text: string, stopReason = 'end_turn') => ({
@@ -77,7 +84,7 @@ describe('Anthropic garment extractor', () => {
     const result = await extractor.extract(JPEG);
 
     expect(result).toEqual({ proposal: PROPOSAL, usage: { inputTokens: 1450, outputTokens: 180 } });
-    expect(extractor).toMatchObject({ provider: 'anthropic', model: MODEL, promptVersion: 'garment-attributes.v1' });
+    expect(extractor).toMatchObject({ provider: 'anthropic', model: MODEL, promptVersion: 'garment-attributes.v2' });
 
     expect(fetch).toHaveBeenCalledOnce();
     const [url, init] = fetch.mock.calls[0]!;

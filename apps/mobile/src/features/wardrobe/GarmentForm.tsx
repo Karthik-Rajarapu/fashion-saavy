@@ -1,12 +1,25 @@
 import { useRef, useState } from 'react';
 import { Image, Linking, StyleSheet, TextInput, View } from 'react-native';
 import {
+  FORMALITY_MAX,
+  FORMALITY_MIN,
   GARMENT_CATEGORIES,
-  GARMENT_OCCASIONS,
+  GARMENT_COLOURS,
+  GARMENT_FABRIC_WEIGHTS,
+  GARMENT_FABRICS,
+  GARMENT_FITS,
+  GARMENT_LENGTHS,
+  GARMENT_PATTERNS,
+  GARMENT_STYLES,
+  GARMENT_TYPES,
+  LENGTH_CATEGORIES,
+  OCCASIONS,
+  isTypeOfCategory,
   type GarmentAttributes,
   type GarmentCategory,
-  type GarmentOccasion,
   type GarmentSuggestionsResponse,
+  type GarmentType,
+  type Occasion,
 } from '@fashion-saavy/contracts';
 import { pickPhoto, type PickedPhoto } from '../../platform/photos';
 import { AppText } from '../../ui/AppText';
@@ -14,32 +27,62 @@ import { Button } from '../../ui/Button';
 import { Chip } from '../../ui/Chip';
 import { Rule } from '../../ui/Rule';
 import { colors, fonts, minTouch, radii, space } from '../../ui/tokens';
-import { CATEGORY_LABELS, OCCASION_LABELS } from './wardrobe-state';
+import {
+  CATEGORY_LABELS,
+  COLOUR_LABELS,
+  FABRIC_LABELS,
+  FABRIC_WEIGHT_LABELS,
+  FIT_LABELS,
+  FORMALITY_LABELS,
+  LENGTH_LABELS,
+  OCCASION_LABELS,
+  PATTERN_LABELS,
+  STYLE_LABELS,
+  TYPE_LABELS,
+} from './wardrobe-state';
 
-/** What the user is editing. Text fields stay raw strings until submit. */
+/** A single-choice attribute: one of its values, or null when not set. */
+type Choice<K extends Exclude<keyof GarmentAttributes, 'occasions'>> = NonNullable<GarmentAttributes[K]> | null;
+
+/** What the user is editing. Text fields stay raw strings until submit; an unset choice is null. */
 export type GarmentFormValues = {
   category: GarmentCategory | null;
+  type: GarmentType | null;
   name: string;
-  color: string;
-  pattern: string;
-  material: string;
-  occasions: GarmentOccasion[];
+  style: Choice<'style'>;
+  primaryColour: Choice<'primaryColour'>;
+  secondaryColour: Choice<'secondaryColour'>;
+  pattern: Choice<'pattern'>;
+  fit: Choice<'fit'>;
+  length: Choice<'length'>;
+  fabric: Choice<'fabric'>;
+  fabricWeight: Choice<'fabricWeight'>;
+  formality: Choice<'formality'>;
+  occasions: Occasion[];
   fitNote: string;
 };
 
 export const EMPTY_GARMENT_FORM: GarmentFormValues = {
   category: null,
+  type: null,
   name: '',
-  color: '',
-  pattern: '',
-  material: '',
+  style: null,
+  primaryColour: null,
+  secondaryColour: null,
+  pattern: null,
+  fit: null,
+  length: null,
+  fabric: null,
+  fabricWeight: null,
+  formality: null,
   occasions: [],
   fitNote: '',
 };
 
-/** The validated result handed to the screen; blank text fields become absent. */
+/** The validated result handed to the screen; blank text fields and unset choices become absent or null. */
 export type GarmentFormResult = {
   category: GarmentCategory;
+  type: GarmentType | null;
   name: string | null;
   attributes: GarmentAttributes;
   fitNote: string | null;
@@ -47,8 +90,49 @@ export type GarmentFormResult = {
 };
 
 /** Fields that AI suggestions can fill. The fit note is the user's alone. */
-type SuggestibleField = 'category' | 'name' | 'color' | 'pattern' | 'material' | 'occasions';
-const SUGGESTIBLE: readonly SuggestibleField[] = ['category', 'name', 'color', 'pattern', 'material', 'occasions'];
+type SuggestibleField = Exclude<keyof GarmentFormValues, 'fitNote'>;
+const SUGGESTIBLE: readonly SuggestibleField[] = [
+  'category',
+  'type',
+  'name',
+  'style',
+  'primaryColour',
+  'secondaryColour',
+  'pattern',
+  'fit',
+  'length',
+  'fabric',
+  'fabricWeight',
+  'formality',
+  'occasions',
+];
+
+/** The single-choice attributes, in the order they are sent. */
+const CHOICE_ATTRIBUTES = [
+  'style',
+  'primaryColour',
+  'secondaryColour',
+  'pattern',
+  'fit',
+  'length',
+  'fabric',
+  'fabricWeight',
+  'formality',
+] as const;
+
+const allowsLength = (category: GarmentCategory | null) =>
+  category !== null && (LENGTH_CATEGORIES as readonly GarmentCategory[]).includes(category);
+
+/**
+ * Drops the values the category doesn't allow: a type from another category, and a length on anything but a top
+ * or one-piece. The server rejects both, so the form never sends them.
+ */
+function fitToCategory(values: GarmentFormValues): GarmentFormValues {
+  const next = { ...values };
+  if (next.type !== null && (next.category === null || !isTypeOfCategory(next.category, next.type))) next.type = null;
+  if (!allowsLength(next.category)) next.length = null;
+  return next;
+}
 
 const isEmpty = (values: GarmentFormValues, field: SuggestibleField) => {
   const value = values[field];
@@ -129,14 +213,23 @@ export function GarmentForm({
   const photoUri = useRef<string | null>(null);
   const requesting = useRef(false);
 
-  /** A change by the user: it is theirs from now on, and no suggestion will replace it. */
+  /**
+   * A change by the user: it is theirs from now on, and no suggestion will replace it. A new category also clears a
+   * type or length it doesn't allow; those stay open to suggestions.
+   */
   const set = <K extends keyof GarmentFormValues>(key: K, value: GarmentFormValues[K]) => {
     touched.current.add(key);
-    setForm((current) => ({
-      values: { ...current.values, [key]: value },
-      suggested: current.suggested.filter((field) => field !== key),
-    }));
+    setForm((current) => {
+      const values = fitToCategory({ ...current.values, [key]: value });
+      return {
+        values,
+        suggested: current.suggested.filter((field) => field !== key && !isEmpty(values, field)),
+      };
+    });
   };
+  /** Tapping the selected chip again clears the choice. */
+  const toggle = <K extends keyof GarmentFormValues>(key: K, value: GarmentFormValues[K]) =>
+    set(key, (values[key] === value ? null : value) as GarmentFormValues[K]);
 
   const shownPhotoUri = photo?.uri ?? existingPhotoUrl;
   const missingPhoto = requirePhoto && photo === null;
@@ -173,17 +266,29 @@ export function GarmentForm({
       const response = await suggestions.request(photo);
       if (!response || photoUri.current !== photo.uri) return;
       const offered = response.suggestions;
-      // Fill only fields the user hasn't touched and that are still empty. Their entries always win.
-      const filled = SUGGESTIBLE.filter(
-        (field) => offered[field] !== undefined && !touched.current.has(field) && isEmpty(values, field),
-      );
+      /*
+       * Fill only fields the user hasn't touched and that are still empty. Their entries always win, so a suggested
+       * type or length is kept only if it suits the category the form ends up with, and a second colour only if it
+       * differs from the main one.
+       */
+      const fill = (start: GarmentFormValues) => {
+        const next = { ...start };
+        const open = SUGGESTIBLE.filter(
+          (field) => offered[field] !== undefined && !touched.current.has(field) && isEmpty(start, field),
+        );
+        for (const field of open) Object.assign(next, { [field]: offered[field] });
+        const fitted = fitToCategory(next);
+        if (fitted.secondaryColour !== null && fitted.secondaryColour === fitted.primaryColour) {
+          fitted.secondaryColour = start.secondaryColour;
+        }
+        return { values: fitted, applied: open.filter((field) => fitted[field] !== start[field]) };
+      };
+      const filled = fill(values).applied.length;
       setForm((current) => {
-        const next = { ...current.values };
-        const applied = filled.filter((field) => !touched.current.has(field) && isEmpty(current.values, field));
-        for (const field of applied) Object.assign(next, { [field]: offered[field] });
+        const { values: next, applied } = fill(current.values);
         return { values: next, suggested: [...new Set([...current.suggested, ...applied])] };
       });
-      setSuggestionNote(noteFor(response, filled.length));
+      setSuggestionNote(noteFor(response, filled));
     } finally {
       requesting.current = false;
     }
@@ -195,15 +300,13 @@ export function GarmentForm({
       return;
     }
     const attributes: GarmentAttributes = {};
-    const color = blankToNull(values.color);
-    const pattern = blankToNull(values.pattern);
-    const material = blankToNull(values.material);
-    if (color) attributes.color = color;
-    if (pattern) attributes.pattern = pattern;
-    if (material) attributes.material = material;
+    for (const key of CHOICE_ATTRIBUTES) {
+      if (values[key] !== null) Object.assign(attributes, { [key]: values[key] });
+    }
     if (values.occasions.length > 0) attributes.occasions = values.occasions;
     onSubmit({
       category: values.category,
+      type: values.type,
       name: blankToNull(values.name),
       attributes,
       fitNote: blankToNull(values.fitNote),
@@ -308,6 +411,17 @@ export function GarmentForm({
         )}
       </View>
 
+      {values.category !== null && (
+        <Choices
+          label="Type"
+          options={GARMENT_TYPES[values.category]}
+          labels={TYPE_LABELS}
+          value={values.type}
+          suggested={isSuggested('type')}
+          onChoose={(v) => toggle('type', v)}
+        />
+      )}
+
       <View style={styles.section}>
         <AppText variant="kicker">Details (optional)</AppText>
         <Rule strong />
@@ -319,36 +433,89 @@ export function GarmentForm({
           placeholder="e.g. White linen shirt"
           max={80}
         />
-        <Field
-          label="Colour"
-          suggested={isSuggested('color')}
-          value={values.color}
-          onChange={(v) => set('color', v)}
-          placeholder="e.g. Indigo"
-          max={40}
+        <Choices
+          label="Style"
+          options={GARMENT_STYLES}
+          labels={STYLE_LABELS}
+          value={values.style}
+          suggested={isSuggested('style')}
+          onChoose={(v) => toggle('style', v)}
         />
-        <Field
+        <Choices
+          label="Main colour"
+          options={GARMENT_COLOURS}
+          labels={COLOUR_LABELS}
+          value={values.primaryColour}
+          suggested={isSuggested('primaryColour')}
+          onChoose={(v) => toggle('primaryColour', v)}
+        />
+        <Choices
+          label="Second colour"
+          hint="Only if a second colour stands out."
+          options={GARMENT_COLOURS}
+          labels={COLOUR_LABELS}
+          // Both colour pickers show the same names, so screen readers hear which one a chip belongs to.
+          describe={(name) => `${name}, second colour`}
+          value={values.secondaryColour}
+          suggested={isSuggested('secondaryColour')}
+          onChoose={(v) => toggle('secondaryColour', v)}
+        />
+        <Choices
           label="Pattern"
-          suggested={isSuggested('pattern')}
+          options={GARMENT_PATTERNS}
+          labels={PATTERN_LABELS}
           value={values.pattern}
-          onChange={(v) => set('pattern', v)}
-          placeholder="e.g. Checked"
-          max={40}
+          suggested={isSuggested('pattern')}
+          onChoose={(v) => toggle('pattern', v)}
         />
-        <Field
-          label="Material"
-          suggested={isSuggested('material')}
-          value={values.material}
-          onChange={(v) => set('material', v)}
-          placeholder="e.g. Cotton"
-          max={40}
+        <Choices
+          label="Fit"
+          options={GARMENT_FITS}
+          labels={FIT_LABELS}
+          value={values.fit}
+          suggested={isSuggested('fit')}
+          onChoose={(v) => toggle('fit', v)}
+        />
+        {allowsLength(values.category) && (
+          <Choices
+            label="Length"
+            options={GARMENT_LENGTHS}
+            labels={LENGTH_LABELS}
+            value={values.length}
+            suggested={isSuggested('length')}
+            onChoose={(v) => toggle('length', v)}
+          />
+        )}
+        <Choices
+          label="Fabric"
+          options={GARMENT_FABRICS}
+          labels={FABRIC_LABELS}
+          value={values.fabric}
+          suggested={isSuggested('fabric')}
+          onChoose={(v) => toggle('fabric', v)}
+        />
+        <Choices
+          label="Fabric weight"
+          options={GARMENT_FABRIC_WEIGHTS}
+          labels={FABRIC_WEIGHT_LABELS}
+          value={values.fabricWeight}
+          suggested={isSuggested('fabricWeight')}
+          onChoose={(v) => toggle('fabricWeight', v)}
+        />
+        <Choices
+          label="How dressy"
+          options={FORMALITY_LEVELS}
+          labels={FORMALITY_LABELS}
+          value={values.formality}
+          suggested={isSuggested('formality')}
+          onChoose={(v) => toggle('formality', v)}
         />
       </View>
 
       <View style={styles.section}>
         <SectionLabel label="Good for" variant="label" suggested={isSuggested('occasions')} />
         <View style={styles.chips}>
-          {GARMENT_OCCASIONS.map((occasion) => {
+          {OCCASIONS.map((occasion) => {
             const selected = values.occasions.includes(occasion);
             return (
               <Chip
@@ -381,6 +548,52 @@ export function GarmentForm({
       <View style={styles.actions}>
         <Button label={submitting ? 'Saving…' : submitLabel} disabled={submitting} onPress={submit} />
         <Button label="Cancel" variant="secondary" disabled={submitting} onPress={onCancel} />
+      </View>
+    </View>
+  );
+}
+
+const FORMALITY_LEVELS = Array.from({ length: FORMALITY_MAX - FORMALITY_MIN + 1 }, (_, i) => FORMALITY_MIN + i);
+
+/** One choice from a fixed list, as chips. */
+function Choices<T extends string | number>({
+  label,
+  hint,
+  options,
+  labels,
+  describe,
+  value,
+  suggested,
+  onChoose,
+}: {
+  label: string;
+  hint?: string;
+  options: readonly T[];
+  labels: Record<T, string>;
+  /** The screen-reader label for a chip, when its visible name needs context. */
+  describe?: (name: string) => string;
+  value: T | null;
+  suggested: boolean;
+  onChoose: (value: T) => void;
+}) {
+  return (
+    <View style={styles.field}>
+      <SectionLabel label={label} variant="label" suggested={suggested} />
+      {hint && (
+        <AppText variant="small" tone="muted">
+          {hint}
+        </AppText>
+      )}
+      <View style={styles.chips}>
+        {options.map((option) => (
+          <Chip
+            key={option}
+            label={labels[option]}
+            accessibilityLabel={describe?.(labels[option])}
+            selected={value === option}
+            onPress={() => onChoose(option)}
+          />
+        ))}
       </View>
     </View>
   );

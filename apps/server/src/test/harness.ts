@@ -39,11 +39,18 @@ export function createRecordingEmailSender() {
 export const SAMPLE_PROPOSAL: GarmentProposal = {
   subject: 'garment',
   category: { value: 'top', confidence: 'high' },
+  type: { value: 'shirt', confidence: 'high' },
+  style: { value: 'western', confidence: 'high' },
   name: { value: 'White linen shirt', confidence: 'high' },
-  color: { value: 'White', confidence: 'high' },
-  pattern: { value: 'Solid', confidence: 'medium' },
-  material: { value: 'Linen', confidence: 'medium' },
-  occasions: { value: ['college', 'everyday'], confidence: 'medium' },
+  primaryColour: { value: 'white', confidence: 'high' },
+  secondaryColour: { value: null, confidence: 'low' },
+  pattern: { value: 'solid', confidence: 'medium' },
+  fit: { value: 'regular', confidence: 'medium' },
+  length: { value: 'hip', confidence: 'medium' },
+  fabric: { value: 'linen', confidence: 'medium' },
+  fabricWeight: { value: 'light', confidence: 'medium' },
+  formality: { value: 2, confidence: 'medium' },
+  occasions: { value: ['college-day', 'hangout'], confidence: 'medium' },
 };
 
 /**

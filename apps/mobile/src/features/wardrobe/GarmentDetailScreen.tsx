@@ -8,7 +8,19 @@ import { Button } from '../../ui/Button';
 import { Rule } from '../../ui/Rule';
 import { Screen } from '../../ui/Screen';
 import { colors, radii, space } from '../../ui/tokens';
-import { CATEGORY_LABELS, OCCASION_LABELS } from './wardrobe-state';
+import {
+  COLOUR_LABELS,
+  FABRIC_LABELS,
+  FABRIC_WEIGHT_LABELS,
+  FIT_LABELS,
+  FORMALITY_LABELS,
+  LENGTH_LABELS,
+  OCCASION_LABELS,
+  PATTERN_LABELS,
+  STYLE_LABELS,
+  TYPE_LABELS,
+  categoryLabel,
+} from './wardrobe-state';
 
 export function GarmentDetailScreen({ id }: { id: string }) {
   const router = useRouter();
@@ -35,7 +47,7 @@ export function GarmentDetailScreen({ id }: { id: string }) {
   }
 
   const g = garment.data;
-  const label = CATEGORY_LABELS[g.category].singular;
+  const label = categoryLabel(g.category);
 
   function confirmDelete() {
     Alert.alert('Delete this garment?', 'It and its photo will be removed from your wardrobe.', [
@@ -97,15 +109,30 @@ export function GarmentDetailScreen({ id }: { id: string }) {
   );
 }
 
+/** Looks up a value's label, or a dash when it isn't set. */
+const shown = <T extends string | number>(labels: Record<T, string>, value: T | null | undefined): string =>
+  value === null || value === undefined ? '—' : (labels[value] ?? '—');
+
 function detailRows(g: Garment): [string, string][] {
-  const { color, pattern, material, occasions } = g.attributes;
-  return [
-    ['Colour', color ?? '—'],
-    ['Pattern', pattern ?? '—'],
-    ['Material', material ?? '—'],
-    ['Good for', occasions && occasions.length > 0 ? occasions.map((o) => OCCASION_LABELS[o]).join(' · ') : '—'],
-    ['Fit', g.fitNote ?? 'Fits as expected'],
+  const a = g.attributes;
+  const rows: [string, string][] = [
+    ['Type', shown(TYPE_LABELS, g.type)],
+    ['Style', shown(STYLE_LABELS, a.style)],
+    ['Main colour', shown(COLOUR_LABELS, a.primaryColour)],
+    ['Second colour', shown(COLOUR_LABELS, a.secondaryColour)],
+    ['Pattern', shown(PATTERN_LABELS, a.pattern)],
+    ['Fit', shown(FIT_LABELS, a.fit)],
   ];
+  // Length describes only tops and one-pieces.
+  if (g.category === 'top' || g.category === 'one-piece') rows.push(['Length', shown(LENGTH_LABELS, a.length)]);
+  rows.push(
+    ['Fabric', shown(FABRIC_LABELS, a.fabric)],
+    ['Fabric weight', shown(FABRIC_WEIGHT_LABELS, a.fabricWeight)],
+    ['How dressy', shown(FORMALITY_LABELS, a.formality)],
+    ['Good for', a.occasions && a.occasions.length > 0 ? a.occasions.map((o) => OCCASION_LABELS[o]).join(' · ') : '—'],
+    ['Fit note', g.fitNote ?? 'Fits as expected'],
+  );
+  return rows;
 }
 
 const styles = StyleSheet.create({
