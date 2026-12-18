@@ -6,7 +6,8 @@ import sharp from 'sharp';
 import { ImageUploadTicketSchema } from '@fashion-saavy/contracts';
 import { createApp } from '../http/app';
 import { createAuth } from '../modules/identity';
-import { createWardrobeService } from '../modules/wardrobe';
+import { createSuggestionService, createWardrobeService, type SuggestionLimits } from '../modules/wardrobe';
+import type { ExtractionResult, GarmentAttributeExtractor, GarmentProposal } from '../platform/ai';
 import { openDatabase } from '../platform/db/client';
 import type { EmailSender, SignInCodeEmail } from '../platform/email/email-sender';
 import { createLocalDiskStorage } from '../platform/storage/local-disk-storage';
@@ -34,7 +35,66 @@ export function createRecordingEmailSender() {
   };
 }
 
+/** A proposal for a clearly photographed garment, as a model might return it. */
+export const SAMPLE_PROPOSAL: GarmentProposal = {
+  subject: 'garment',
+  category: { value: 'top', confidence: 'high' },
+  name: { value: 'White linen shirt', confidence: 'high' },
+  color: { value: 'White', confidence: 'high' },
+  pattern: { value: 'Solid', confidence: 'medium' },
+  material: { value: 'Linen', confidence: 'medium' },
+  occasions: { value: ['college', 'everyday'], confidence: 'medium' },
+};
+
+/**
+ * Stands in for the AI provider. Each call takes the next scripted outcome (or the default proposal) and records
+ * the image it was given. `hold()` keeps calls waiting until released, to test concurrent requests.
+ */
+export function createFakeExtractor() {
+  const images: Buffer[] = [];
+  const outcomes: Array<() => Promise<ExtractionResult>> = [];
+  let gate: Promise<void> | null = null;
+  let release = () => {};
+  const extractor: GarmentAttributeExtractor = {
+    provider: 'test',
+    processorName: 'Test AI Co',
+    model: 'test-model',
+    promptVersion: 'test-prompt.v1',
+    async extract(jpeg) {
+      images.push(jpeg);
+      if (gate) await gate;
+      const next = outcomes.shift();
+      return next ? next() : { proposal: SAMPLE_PROPOSAL, usage: { inputTokens: 1500, outputTokens: 120 } };
+    },
+  };
+  return {
+    extractor,
+    images,
+    /** Scripts the next call's outcome. */
+    next(outcome: () => Promise<ExtractionResult>) {
+      outcomes.push(outcome);
+    },
+    hold() {
+      gate = new Promise((resolve) => {
+        release = () => {
+          gate = null;
+          resolve();
+        };
+      });
+    },
+    release: () => release(),
+    reset() {
+      images.length = 0;
+      outcomes.length = 0;
+      release();
+    },
+  };
+}
+
 type Options = {
+  /** AI provider stand-in for garment suggestions; null means AI is off. */
+  extractor?: GarmentAttributeExtractor | null;
+  suggestionLimits?: Partial<SuggestionLimits>;
   /** Use an on-disk database in this directory instead of an in-memory one. */
   databaseDir?: string;
   /** Reuse a storage directory (for restart tests). */
@@ -49,7 +109,13 @@ export type Session = { cookie: string; userId: string; email: string };
  * A real app over a real (embedded) Postgres, real Better Auth and real local-disk storage: no mocks at the data
  * or auth layer. Starting the database is slow, so create one server per test file and call `reset()` between tests.
  */
-export async function createTestServer({ databaseDir, storageDir, emailSender }: Options = {}) {
+export async function createTestServer({
+  databaseDir,
+  storageDir,
+  emailSender,
+  extractor = null,
+  suggestionLimits,
+}: Options = {}) {
   const tempDir = await mkdtemp(join(tmpdir(), 'fashion-saavy-test-'));
   const uploadsDir = storageDir ?? join(tempDir, 'uploads');
   const database = await openDatabase(databaseDir);
@@ -57,7 +123,14 @@ export async function createTestServer({ databaseDir, storageDir, emailSender }:
   const wardrobe = createWardrobeService({ db: database.db, storage });
   const email = createRecordingEmailSender();
   const auth = createAuth({ db: database.db, secret: TEST_AUTH_SECRET, emailSender: emailSender ?? email.sender, appScheme: 'fashionsaavy' });
-  const app = createApp({ auth, wardrobe, storage });
+  const suggestions = createSuggestionService({
+    db: database.db,
+    storage,
+    extractor,
+    limits: { perHour: 100, perDay: 1000, maxConcurrent: 10, ...suggestionLimits },
+    pendingTimeoutMs: 60_000,
+  });
+  const app = createApp({ auth, wardrobe, suggestions, storage });
 
   // Each signIn() comes from its own address by default, so tests don't share rate-limit buckets by accident.
   let addressCounter = 0;
@@ -135,7 +208,7 @@ export async function createTestServer({ databaseDir, storageDir, emailSender }:
     postFile,
     async reset() {
       await database.db.execute(
-        sql`truncate garments, garment_images, "user", session, account, verification, rate_limit cascade`,
+        sql`truncate garment_suggestion_requests, garments, garment_images, "user", session, account, verification, rate_limit cascade`,
       );
       email.sent.length = 0;
       await rm(uploadsDir, { recursive: true, force: true });

@@ -87,6 +87,39 @@ export const ListGarmentsResponseSchema = z.object({ garments: z.array(GarmentSc
 export type ListGarmentsResponse = z.infer<typeof ListGarmentsResponseSchema>;
 
 /**
+ * Attribute suggestions read from a garment photo by AI. Every field is optional: the server leaves out anything it
+ * couldn't read confidently. Suggestions are never saved by themselves; the user reviews them and saves what they
+ * choose, which makes those values user-confirmed.
+ */
+export const GarmentSuggestionsSchema = z.object({
+  category: GarmentCategorySchema.optional(),
+  name: shortText(80).optional(),
+  color: shortText(40).optional(),
+  pattern: shortText(40).optional(),
+  material: shortText(40).optional(),
+  occasions: z.array(GarmentOccasionSchema).min(1).max(GARMENT_OCCASIONS.length).optional(),
+});
+export type GarmentSuggestions = z.infer<typeof GarmentSuggestionsSchema>;
+
+/**
+ * Response of `GET /v1/garment-suggestions/availability`: whether suggestions can be offered, and which company
+ * would process the photo (shown to the user before anything is sent).
+ */
+export const GarmentSuggestionsAvailabilitySchema = z.object({
+  available: z.boolean(),
+  processor: z.string().nullable(),
+});
+export type GarmentSuggestionsAvailability = z.infer<typeof GarmentSuggestionsAvailabilitySchema>;
+
+/** Response of `POST /v1/garment-images/:imageId/suggestions`. */
+export const GarmentSuggestionsResponseSchema = z.object({
+  suggestions: GarmentSuggestionsSchema,
+  /** Set when the photo doesn't show a supported garment; `suggestions` is then empty. */
+  unsupported: z.enum(['shoes', 'not_clothing']).nullable(),
+});
+export type GarmentSuggestionsResponse = z.infer<typeof GarmentSuggestionsResponseSchema>;
+
+/**
  * Response of `POST /v1/garment-images`: where and how to upload the photo. Shaped like an S3 presigned POST,
  * so the storage backend can change without changing clients: send `multipart/form-data` to `url` with every
  * entry of `fields` plus the file under `fileField`.

@@ -51,3 +51,16 @@ export async function processGarmentPhoto(input: Buffer): Promise<ProcessedPhoto
     throw new UnsupportedImageError('The file is not a readable image.');
   }
 }
+
+const ANALYSIS_EDGE = 1024;
+
+/**
+ * A smaller copy of a stored display derivative for AI analysis: enough detail to read colour, pattern and type,
+ * at roughly a third of the visual tokens of the full display size. Re-encoded, so it carries no metadata either.
+ */
+export async function prepareForAnalysis(display: Buffer): Promise<Buffer> {
+  return sharp(display, { limitInputPixels: 50_000_000 })
+    .resize(ANALYSIS_EDGE, ANALYSIS_EDGE, { fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: 85 })
+    .toBuffer();
+}

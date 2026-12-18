@@ -2,7 +2,12 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { CreateGarmentRequestSchema, UpdateGarmentRequestSchema } from '@fashion-saavy/contracts';
 import type { Auth } from '../../modules/identity';
-import { NotFoundError, type RequestContext, type WardrobeService } from '../../modules/wardrobe';
+import {
+  NotFoundError,
+  type RequestContext,
+  type SuggestionService,
+  type WardrobeService,
+} from '../../modules/wardrobe';
 import { readJson } from '../errors';
 import { requireUser, type AppEnv } from '../identity';
 
@@ -17,7 +22,22 @@ function garmentId(c: Context<AppEnv>): string {
   return id.data.toLowerCase();
 }
 
-export function garmentRoutes({ wardrobe, auth }: { wardrobe: WardrobeService; auth: Auth }) {
+// Like garmentId: a malformed id can't be one of the caller's photos.
+function imageId(c: Context<AppEnv>): string {
+  const id = z.uuid().safeParse(c.req.param('imageId'));
+  if (!id.success) throw new NotFoundError('Photo not found.');
+  return id.data.toLowerCase();
+}
+
+export function garmentRoutes({
+  wardrobe,
+  suggestions,
+  auth,
+}: {
+  wardrobe: WardrobeService;
+  suggestions: SuggestionService;
+  auth: Auth;
+}) {
   const user = requireUser(auth);
 
   return new Hono<AppEnv>()
@@ -36,5 +56,10 @@ export function garmentRoutes({ wardrobe, auth }: { wardrobe: WardrobeService; a
       await wardrobe.remove(requestContext(c), garmentId(c));
       return c.body(null, 204);
     })
-    .post('/garment-images', user, async (c) => c.json(await wardrobe.requestImageUpload(requestContext(c)), 201));
+    .post('/garment-images', user, async (c) => c.json(await wardrobe.requestImageUpload(requestContext(c)), 201))
+    .get('/garment-suggestions/availability', user, (c) => c.json(suggestions.availability()))
+    // AI suggestions for an uploaded photo, before the garment is saved. Advisory only: nothing is written to garments.
+    .post('/garment-images/:imageId/suggestions', user, async (c) =>
+      c.json(await suggestions.suggest(requestContext(c), imageId(c))),
+    );
 }

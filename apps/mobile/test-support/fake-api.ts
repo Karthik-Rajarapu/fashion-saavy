@@ -3,6 +3,7 @@ import {
   UpdateGarmentRequestSchema,
   type ApiErrorCode,
   type Garment,
+  type GarmentSuggestionsResponse,
 } from '@fashion-saavy/contracts';
 import { SESSION_COOKIE } from './fake-auth';
 
@@ -28,6 +29,18 @@ export function installFakeApi() {
   let seq = 0;
   let sessionRevoked = false;
   let clock = Date.parse('2026-10-10T10:00:00Z');
+  const suggestions: {
+    availability: { available: boolean; processor: string | null };
+    response: GarmentSuggestionsResponse;
+    held: Promise<void> | null;
+  } = {
+    availability: { available: true, processor: 'Google' },
+    response: {
+      suggestions: { category: 'top', name: 'White linen shirt', color: 'White', pattern: 'Solid', occasions: ['college'] },
+      unsupported: null,
+    },
+    held: null,
+  };
 
   const nextId = () => `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
   const nextTime = () => new Date((clock += 1000)).toISOString();
@@ -70,6 +83,13 @@ export function installFakeApi() {
         acceptedTypes: ['image/jpeg', 'image/png', 'image/webp'],
         expiresAt: '2026-10-10T10:15:00.000Z',
       });
+    }
+    if (method === 'GET' && path === '/v1/garment-suggestions/availability') return json(200, suggestions.availability);
+    const suggestion = /^\/v1\/garment-images\/([^/]+)\/suggestions$/.exec(path);
+    if (method === 'POST' && suggestion) {
+      if (!readyImages.has(decodeURIComponent(suggestion[1]!))) return apiError(404, 'not_found', 'Photo not found.');
+      if (suggestions.held) await suggestions.held;
+      return json(200, suggestions.response);
     }
     if (method === 'GET' && path === '/v1/garments') {
       return json(200, { garments: [...garments.values()].reverse() });
@@ -140,6 +160,8 @@ export function installFakeApi() {
     garments,
     calls,
     fetchMock,
+    /** What the suggestions endpoint answers. Set `held` to a promise to keep requests waiting until it resolves. */
+    suggestions,
     /** Adds a garment as if saved earlier. */
     seed(fields: Partial<Garment> & Pick<Garment, 'category'>): Garment {
       const id = nextId();

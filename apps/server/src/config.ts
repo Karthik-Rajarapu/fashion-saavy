@@ -20,9 +20,53 @@ const EnvSchema = z.object({
   EMAIL_DELIVERY: z.string().optional(),
   /** Removed: identity now comes only from a verified session. Rejected so stale configs fail loudly. */
   DEV_AUTH: z.string().optional(),
+  /** AI garment suggestions: "none" (off, the default), "anthropic" or "gemini". */
+  AI_PROVIDER: z.string().optional(),
+  /** Anthropic API key (server only). Checked without echoing its value. */
+  ANTHROPIC_API_KEY: z.string().optional(),
+  /** Gemini API key from Google AI Studio (server only). Checked without echoing its value. */
+  GEMINI_API_KEY: z.string().optional(),
+  /** Model ID for reading garment photos. */
+  AI_GARMENT_MODEL: z.string().optional(),
+  /** Total time allowed for one suggestion call, retry included. */
+  AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(25_000),
+  /** Suggestion requests allowed per user (successful or failed). */
+  AI_SUGGESTIONS_PER_HOUR: z.coerce.number().int().min(1).max(1000).default(10),
+  AI_SUGGESTIONS_PER_DAY: z.coerce.number().int().min(1).max(10_000).default(30),
+  /** Suggestion calls this server process runs at once; more are turned away rather than queued. */
+  AI_MAX_CONCURRENT: z.coerce.number().int().min(1).max(100).default(4),
 });
 
 export type EmailConfig = { provider: 'dev-outbox' } | { provider: 'resend'; apiKey: string; from: string };
+
+export type AiConfig =
+  | { provider: 'none' }
+  | { provider: 'anthropic' | 'gemini'; apiKey: string; model: string; timeoutMs: number };
+
+/**
+ * Default model per provider, each verified against the provider's documentation in October 2026:
+ * - Anthropic: the current Claude Haiku, meant for fast, high-volume classification and extraction.
+ * - Gemini: the latest stable Flash-Lite, Google's recommended low-cost model for new projects. It takes image input
+ *   and supports structured output.
+ */
+export const DEFAULT_GARMENT_MODELS = { anthropic: 'claude-haiku-5-5', gemini: 'gemini-3.5-flash-lite' } as const;
+
+/** Each provider's API key: variable, a shape check, and its description for errors (never the key itself). */
+const AI_KEYS = {
+  anthropic: {
+    variable: 'ANTHROPIC_API_KEY',
+    valid: (key: string) => key.startsWith('sk-ant-'),
+    shape: 'an Anthropic API key (they start with "sk-ant-")',
+    modelPrefix: 'claude-',
+  },
+  gemini: {
+    variable: 'GEMINI_API_KEY',
+    // Google doesn't document a fixed format for AI Studio keys, so only the character set is checked.
+    valid: (key: string) => /^[A-Za-z0-9_.-]{20,200}$/.test(key),
+    shape: 'a Gemini API key (letters, digits, "-", "_" or ".", no spaces)',
+    modelPrefix: 'gemini-',
+  },
+} as const;
 
 export type Config = {
   nodeEnv: 'development' | 'test' | 'production';
@@ -31,6 +75,8 @@ export type Config = {
   signingSecret: string;
   authSecret: string;
   email: EmailConfig;
+  ai: AiConfig;
+  suggestionLimits: { perHour: number; perDay: number; maxConcurrent: number };
 };
 
 /** Resend's shared test sender: it only delivers to the Resend account owner's own address. */
@@ -67,6 +113,30 @@ function loadEmailConfig(env: z.infer<typeof EnvSchema>): EmailConfig {
   return { provider: 'resend', apiKey, from };
 }
 
+function loadAiConfig(env: z.infer<typeof EnvSchema>): AiConfig {
+  const provider = env.AI_PROVIDER?.trim() || 'none';
+  if (provider === 'none') return { provider: 'none' };
+  if (provider !== 'anthropic' && provider !== 'gemini') {
+    throw new Error('AI_PROVIDER must be "none" (AI suggestions off), "anthropic" or "gemini". See apps/server/.env.example.');
+  }
+
+  // Error messages here never include the key itself.
+  const key = AI_KEYS[provider];
+  const apiKey = env[key.variable]?.trim();
+  if (!apiKey) throw new Error(`${key.variable} is required when AI_PROVIDER is "${provider}".`);
+  if (!key.valid(apiKey)) throw new Error(`${key.variable} does not look like ${key.shape}.`);
+
+  const model = env.AI_GARMENT_MODEL?.trim() || DEFAULT_GARMENT_MODELS[provider];
+  if (!/^[a-z0-9][a-z0-9.@-]{2,99}$/.test(model)) {
+    throw new Error(`AI_GARMENT_MODEL must be a model ID such as "${DEFAULT_GARMENT_MODELS[provider]}".`);
+  }
+  // Catches a model left over from another provider, which would only fail at the first suggestion.
+  if (!model.startsWith(key.modelPrefix)) {
+    throw new Error(`AI_GARMENT_MODEL "${model}" is not a model for AI_PROVIDER="${provider}" (expected "${key.modelPrefix}...").`);
+  }
+  return { provider, apiKey, model, timeoutMs: env.AI_TIMEOUT_MS };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = EnvSchema.parse(env);
 
@@ -75,6 +145,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
 
   const email = loadEmailConfig(parsed);
+  const ai = loadAiConfig(parsed);
 
   if (parsed.NODE_ENV === 'production') {
     // The development outbox must never stand in for delivery: it would leave real users unable to sign in.
@@ -103,5 +174,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     signingSecret,
     authSecret: parsed.BETTER_AUTH_SECRET,
     email,
+    ai,
+    suggestionLimits: {
+      perHour: parsed.AI_SUGGESTIONS_PER_HOUR,
+      perDay: parsed.AI_SUGGESTIONS_PER_DAY,
+      maxConcurrent: parsed.AI_MAX_CONCURRENT,
+    },
   };
 }

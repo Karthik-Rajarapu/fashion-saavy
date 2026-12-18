@@ -163,7 +163,7 @@ describe('adding a garment', () => {
 
     expect(screen.getByText('Add a photo of the garment.')).toBeTruthy();
     expect(screen.getByText('Choose a category.')).toBeTruthy();
-    expect(api.calls).toHaveLength(0);
+    expect(api.calls.filter((call) => call.method !== 'GET')).toHaveLength(0); // nothing was uploaded or saved
   });
 
   it('keeps the form and shows a safe message when saving fails', async () => {
@@ -187,6 +187,161 @@ describe('adding a garment', () => {
     expect(screen.getByText(/Camera access is off/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Open settings' })).toBeTruthy();
     expect(mockPickPhoto).toHaveBeenCalledWith('camera');
+  });
+});
+
+describe('AI suggestions while adding a garment', () => {
+  const suggestButton = () => screen.findByRole('button', { name: 'Suggest details from photo' });
+  const suggestionCalls = () => api.calls.filter((call) => call.path.endsWith('/suggestions'));
+  const uploads = () => api.fetchMock.mock.calls.filter(([input]) => String(input).includes('/v1/uploads/'));
+
+  it('names who processes the photo before anything is sent, and offers suggestions only once there is a photo', async () => {
+    await renderApp('/add-garment');
+    expect(screen.queryByRole('button', { name: 'Suggest details from photo' })).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Choose from library' }));
+    expect(await screen.findByRole('button', { name: 'Suggest details from photo' })).toBeTruthy();
+    // The server says which company processes the photo (here the fake says Google).
+    expect(screen.getByText(/sends the photo to Google, the AI service we use/)).toBeTruthy();
+    expect(suggestionCalls()).toHaveLength(0);
+    expect(uploads()).toHaveLength(0);
+  });
+
+  it('offers no suggestions when AI is off on the server, and adding by hand works as before', async () => {
+    api.suggestions.availability = { available: false, processor: null };
+    const router = await renderApp('/add-garment');
+    await fireEvent.press(screen.getByRole('button', { name: 'Choose from library' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Top' }));
+    await fireEvent.changeText(field('Name'), 'Plain tee');
+
+    expect(screen.queryByRole('button', { name: 'Suggest details from photo' })).toBeNull();
+    expect(screen.queryByText(/the AI service we use/)).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Save to wardrobe' }));
+    expect(await screen.findByText('Plain tee')).toBeTruthy();
+    expect(router.getPathname()).toBe('/wardrobe');
+    expect(suggestionCalls()).toHaveLength(0);
+  });
+
+  it('fills empty fields with marked suggestions, and saving uploads the photo only once', async () => {
+    const router = await renderApp('/add-garment');
+    await fireEvent.press(screen.getByRole('button', { name: 'Choose from library' }));
+    await fireEvent.press(await suggestButton());
+
+    expect(await screen.findByText(/Suggestions added and marked below/)).toBeTruthy();
+    expect(field('Name').props.value).toBe('White linen shirt');
+    expect(field('Colour').props.value).toBe('White');
+    expect(field('Pattern').props.value).toBe('Solid');
+    expect(field('Material').props.value).toBe('');
+    expect(screen.getByRole('button', { name: 'Top' }).props.accessibilityState).toMatchObject({ selected: true });
+    expect(screen.getByRole('button', { name: 'College' }).props.accessibilityState).toMatchObject({ selected: true });
+    // Category, name, colour, pattern and occasions are marked until the user reviews them.
+    expect(screen.getAllByText('Suggested, check it')).toHaveLength(5);
+
+    // The user corrects one suggestion; its marker goes, the others stay.
+    await fireEvent.changeText(field('Colour'), 'Ivory');
+    expect(screen.getAllByText('Suggested, check it')).toHaveLength(4);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Save to wardrobe' }));
+    expect(await screen.findByText('White linen shirt')).toBeTruthy();
+    expect(router.getPathname()).toBe('/wardrobe');
+
+    const create = api.calls.find((call) => call.method === 'POST' && call.path === '/v1/garments');
+    expect(create?.body).toMatchObject({
+      category: 'top',
+      name: 'White linen shirt',
+      attributes: { color: 'Ivory', pattern: 'Solid', occasions: ['college'] },
+    });
+    // One ticket and one upload, shared by the suggestions and the save.
+    expect(api.calls.filter((call) => call.path === '/v1/garment-images')).toHaveLength(1);
+    expect(uploads()).toHaveLength(1);
+    expect(suggestionCalls()[0]?.path).toBe(`/v1/garment-images/${(create?.body as { imageId: string }).imageId}/suggestions`);
+  });
+
+  it("never replaces what the user already entered, even if they type while waiting", async () => {
+    let release = () => {};
+    api.suggestions.held = new Promise((resolve) => (release = resolve));
+    await renderApp('/add-garment');
+    await fireEvent.press(screen.getByRole('button', { name: 'Choose from library' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Bottom' }));
+    await fireEvent.changeText(field('Name'), 'My favourite shirt');
+
+    await fireEvent.press(await suggestButton());
+    expect(await screen.findByRole('button', { name: 'Looking at your photo…' })).toBeTruthy();
+    await fireEvent.changeText(field('Colour'), 'Sky blue');
+    await act(async () => release());
+
+    expect(await screen.findByText(/Suggestions added/)).toBeTruthy();
+    expect(field('Name').props.value).toBe('My favourite shirt');
+    expect(field('Colour').props.value).toBe('Sky blue');
+    expect(field('Pattern').props.value).toBe('Solid'); // still empty, so it was filled
+    expect(screen.getByRole('button', { name: 'Bottom' }).props.accessibilityState).toMatchObject({ selected: true });
+    expect(screen.getByRole('button', { name: 'Top' }).props.accessibilityState).toMatchObject({ selected: false });
+  });
+
+  it('sends one request however often the button is tapped', async () => {
+    let release = () => {};
+    api.suggestions.held = new Promise((resolve) => (release = resolve));
+    await renderApp('/add-garment');
+    await fireEvent.press(screen.getByRole('button', { name: 'Choose from library' }));
+
+    await fireEvent.press(await suggestButton());
+    const busy = await screen.findByRole('button', { name: 'Looking at your photo…' });
+    await fireEvent.press(busy);
+    await fireEvent.press(busy);
+    await act(async () => release());
+
+    expect(await screen.findByText(/Suggestions added/)).toBeTruthy();
+    expect(suggestionCalls()).toHaveLength(1);
+  });
+
+  it.each([
+    ['AI is unavailable', 503, 'unavailable', "Suggestions aren't available right now. You can fill in the details yourself."],
+    ['the user asked too often', 429, 'rate_limited', "You've asked for a lot of suggestions recently. Try again later."],
+    ['the server fails unexpectedly', 500, 'internal', "Couldn't suggest details right now. You can fill them in yourself."],
+  ] as const)('explains when %s, and saving by hand still works', async (_case, status, code, shown) => {
+    api.fail('POST', /\/suggestions$/, { status, code, message: status === 500 ? 'Internal details' : shown });
+    const router = await renderApp('/add-garment');
+    await fireEvent.press(screen.getByRole('button', { name: 'Choose from library' }));
+    await fireEvent.press(await suggestButton());
+
+    expect(await screen.findByText(shown)).toBeTruthy();
+    expect(screen.queryByText('Internal details')).toBeNull();
+    expect(field('Name').props.value).toBe('');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Dress' }));
+    await fireEvent.changeText(field('Name'), 'Green midi dress');
+    await fireEvent.press(screen.getByRole('button', { name: 'Save to wardrobe' }));
+    expect(await screen.findByText('Green midi dress')).toBeTruthy();
+    expect(router.getPathname()).toBe('/wardrobe');
+    expect(uploads()).toHaveLength(1);
+  });
+
+  it('explains when the photo shows shoes, and fills nothing', async () => {
+    api.suggestions.response = { suggestions: {}, unsupported: 'shoes' };
+    await renderApp('/add-garment');
+    await fireEvent.press(screen.getByRole('button', { name: 'Choose from library' }));
+    await fireEvent.press(await suggestButton());
+
+    expect(await screen.findByText('This looks like shoes. Fashion Saavy covers clothing only for now.')).toBeTruthy();
+    expect(field('Name').props.value).toBe('');
+    expect(screen.queryByText('Suggested, check it')).toBeNull();
+  });
+
+  it('clears unreviewed suggestions when the photo is replaced, keeping what the user entered', async () => {
+    await renderApp('/add-garment');
+    await fireEvent.press(screen.getByRole('button', { name: 'Choose from library' }));
+    await fireEvent.press(await suggestButton());
+    await screen.findByText(/Suggestions added/);
+    await fireEvent.changeText(field('Colour'), 'Cream');
+
+    mockPickPhoto.mockResolvedValue({ kind: 'picked', photo: { uri: 'file:///photos/other.jpg', mimeType: 'image/jpeg' } });
+    await fireEvent.press(screen.getByRole('button', { name: 'Choose another' }));
+
+    expect(field('Name').props.value).toBe('');
+    expect(field('Colour').props.value).toBe('Cream');
+    expect(screen.getByRole('button', { name: 'Top' }).props.accessibilityState).toMatchObject({ selected: false });
+    expect(screen.queryByText('Suggested, check it')).toBeNull();
+    expect(screen.queryByText(/Suggestions added/)).toBeNull();
   });
 });
 

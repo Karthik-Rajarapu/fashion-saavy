@@ -29,7 +29,18 @@ export async function send(url: string, init: RequestInit): Promise<Response> {
 /** Calls the versioned API and validates the response against the shared contract. */
 export async function apiRequest<T>(
   path: string,
-  { method = 'GET', body, schema }: { method?: string; body?: unknown; schema?: { parse: (value: unknown) => T } } = {},
+  {
+    method = 'GET',
+    body,
+    schema,
+    timeoutMs,
+  }: {
+    method?: string;
+    body?: unknown;
+    schema?: { parse: (value: unknown) => T };
+    /** Gives up (as a network failure) when the server hasn't answered in time. */
+    timeoutMs?: number;
+  } = {},
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   // The server identifies the user only from this session cookie (kept in secure storage by the auth client).
@@ -37,6 +48,8 @@ export async function apiRequest<T>(
   if (cookie) headers.Cookie = cookie;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
+  const abort = timeoutMs === undefined ? null : new AbortController();
+  const timer = abort ? setTimeout(() => abort.abort(), timeoutMs) : null;
   let res: Response;
   try {
     res = await send(`${getApiBaseUrl()}${path}`, {
@@ -46,11 +59,14 @@ export async function apiRequest<T>(
       // Auth's Expo integration does for its own requests.
       credentials: 'omit',
       body: body === undefined ? undefined : JSON.stringify(body),
+      ...(abort && { signal: abort.signal }),
     });
   } catch (error) {
     // The session was revoked or expired on the server: re-check it, which returns the app to sign-in.
     if (error instanceof ApiError && error.status === 401) recheckSession();
     throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   if (!schema || res.status === 204) return undefined as T;
   return schema.parse(await res.json());

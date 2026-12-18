@@ -86,3 +86,104 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ BETTER_AUTH_SECRET: authSecret, STORAGE_SIGNING_SECRET: 'short', EMAIL_PROVIDER: 'dev-outbox' })).toThrow();
   });
 });
+
+describe('AI suggestions config', () => {
+  const dev = { ...base, EMAIL_PROVIDER: 'dev-outbox' };
+  const anthropicKey = 'sk-ant-test-0123456789abcdef';
+  const anthropic = { ...dev, AI_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: anthropicKey };
+
+  it('is off unless a provider is chosen, with default limits', () => {
+    const config = loadConfig(dev);
+    expect(config.ai).toEqual({ provider: 'none' });
+    expect(config.suggestionLimits).toEqual({ perHour: 10, perDay: 30, maxConcurrent: 4 });
+    expect(loadConfig({ ...dev, AI_PROVIDER: 'none', ANTHROPIC_API_KEY: anthropicKey }).ai).toEqual({ provider: 'none' });
+  });
+
+  it('loads Anthropic with the default Haiku model and timeout', () => {
+    expect(loadConfig(anthropic).ai).toEqual({
+      provider: 'anthropic',
+      apiKey: anthropicKey,
+      model: 'claude-haiku-5-5',
+      timeoutMs: 25_000,
+    });
+  });
+
+  it('takes the model, timeout and limits from the environment', () => {
+    const config = loadConfig({
+      ...anthropic,
+      AI_GARMENT_MODEL: 'claude-sonnet-5-5',
+      AI_TIMEOUT_MS: '15000',
+      AI_SUGGESTIONS_PER_HOUR: '5',
+      AI_SUGGESTIONS_PER_DAY: '12',
+      AI_MAX_CONCURRENT: '2',
+    });
+    expect(config.ai).toMatchObject({ model: 'claude-sonnet-5-5', timeoutMs: 15_000 });
+    expect(config.suggestionLimits).toEqual({ perHour: 5, perDay: 12, maxConcurrent: 2 });
+  });
+
+  it('rejects an unknown provider, a missing or malformed key, a bad model ID and out-of-range numbers', () => {
+    expect(() => loadConfig({ ...dev, AI_PROVIDER: 'openai' })).toThrow(/AI_PROVIDER must be/);
+    expect(() => loadConfig({ ...dev, AI_PROVIDER: 'anthropic' })).toThrow(/ANTHROPIC_API_KEY is required/);
+    expect(() => loadConfig({ ...anthropic, ANTHROPIC_API_KEY: 'not-a-key' })).toThrow(/does not look like/);
+    expect(() => loadConfig({ ...anthropic, AI_GARMENT_MODEL: 'Claude Haiku!' })).toThrow(/AI_GARMENT_MODEL/);
+    expect(() => loadConfig({ ...anthropic, AI_TIMEOUT_MS: '500' })).toThrow();
+    expect(() => loadConfig({ ...anthropic, AI_SUGGESTIONS_PER_HOUR: '0' })).toThrow();
+  });
+
+  it('never echoes the Anthropic key in configuration errors', () => {
+    const badKey = 'secret-value-not-an-anthropic-key';
+    let message = '';
+    try {
+      loadConfig({ ...anthropic, ANTHROPIC_API_KEY: badKey });
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toMatch(/ANTHROPIC_API_KEY/);
+    expect(message).not.toContain(badKey);
+  });
+});
+
+describe('Gemini AI config', () => {
+  const dev = { ...base, EMAIL_PROVIDER: 'dev-outbox' };
+  const geminiKey = 'AIzaTEST-gemini-key_0123456789abcdef';
+  const gemini = { ...dev, AI_PROVIDER: 'gemini', GEMINI_API_KEY: geminiKey };
+
+  it('loads Gemini with the default Flash-Lite model and timeout', () => {
+    expect(loadConfig(gemini).ai).toEqual({ provider: 'gemini', apiKey: geminiKey, model: 'gemini-3.5-flash-lite', timeoutMs: 25_000 });
+  });
+
+  it('takes another Gemini model from the environment', () => {
+    expect(loadConfig({ ...gemini, AI_GARMENT_MODEL: 'gemini-3.1-flash-lite' }).ai).toMatchObject({ model: 'gemini-3.1-flash-lite' });
+  });
+
+  it('requires its own key, and ignores the other provider’s', () => {
+    expect(() => loadConfig({ ...dev, AI_PROVIDER: 'gemini' })).toThrow(/GEMINI_API_KEY is required/);
+    expect(() => loadConfig({ ...dev, AI_PROVIDER: 'gemini', ANTHROPIC_API_KEY: 'sk-ant-test-0123456789abcdef' })).toThrow(
+      /GEMINI_API_KEY is required/,
+    );
+    expect(() => loadConfig({ ...gemini, GEMINI_API_KEY: 'has spaces in it 0123456789' })).toThrow(/does not look like a Gemini API key/);
+  });
+
+  it("rejects a model from the other provider, which would only fail at the first suggestion", () => {
+    expect(() => loadConfig({ ...gemini, AI_GARMENT_MODEL: 'claude-haiku-5-5' })).toThrow(/not a model for AI_PROVIDER="gemini"/);
+    expect(() =>
+      loadConfig({ ...dev, AI_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'sk-ant-test-0123456789abcdef', AI_GARMENT_MODEL: 'gemini-3.5-flash-lite' }),
+    ).toThrow(/not a model for AI_PROVIDER="anthropic"/);
+  });
+
+  it('keeps AI off by default even when a Gemini key is present', () => {
+    expect(loadConfig({ ...dev, GEMINI_API_KEY: geminiKey }).ai).toEqual({ provider: 'none' });
+  });
+
+  it('never echoes the Gemini key in configuration errors', () => {
+    const badKey = 'secret value with spaces 0123456789';
+    let message = '';
+    try {
+      loadConfig({ ...gemini, GEMINI_API_KEY: badKey });
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toMatch(/GEMINI_API_KEY/);
+    expect(message).not.toContain(badKey);
+  });
+});

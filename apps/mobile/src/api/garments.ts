@@ -1,12 +1,16 @@
+import { useCallback, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CreateGarmentRequestSchema,
   GarmentSchema,
+  GarmentSuggestionsAvailabilitySchema,
+  GarmentSuggestionsResponseSchema,
   ImageUploadTicketSchema,
   ListGarmentsResponseSchema,
   UpdateGarmentRequestSchema,
   type CreateGarmentRequest,
   type Garment,
+  type GarmentSuggestionsResponse,
   type UpdateGarmentRequest,
 } from '@fashion-saavy/contracts';
 import type { PickedPhoto } from '../platform/photos';
@@ -43,6 +47,55 @@ export async function uploadPhoto(photo: PickedPhoto): Promise<string> {
   return ticket.imageId;
 }
 
+/** Uploads a photo, returning its image id. */
+export type PhotoUploader = (photo: PickedPhoto) => Promise<string>;
+
+/**
+ * An uploader that sends each picked photo at most once, so asking for suggestions and then saving (or tapping
+ * twice) doesn't store the same photo twice. A failed upload is forgotten, so the next attempt retries it.
+ */
+export function useUploadOnce(): PhotoUploader {
+  const current = useRef<{ uri: string; imageId: Promise<string> } | null>(null);
+  return useCallback((photo: PickedPhoto) => {
+    if (current.current?.uri !== photo.uri) {
+      const imageId = uploadPhoto(photo);
+      const entry = { uri: photo.uri, imageId };
+      current.current = entry;
+      imageId.catch(() => {
+        if (current.current === entry) current.current = null;
+      });
+    }
+    return current.current!.imageId;
+  }, []);
+}
+
+/** Bounded above the server's own AI timeout, so the phone never waits indefinitely. */
+const SUGGESTIONS_TIMEOUT_MS = 40_000;
+
+export function requestSuggestions(imageId: string): Promise<GarmentSuggestionsResponse> {
+  return apiRequest(`/v1/garment-images/${encodeURIComponent(imageId)}/suggestions`, {
+    method: 'POST',
+    schema: GarmentSuggestionsResponseSchema,
+    timeoutMs: SUGGESTIONS_TIMEOUT_MS,
+  });
+}
+
+/** Whether the server offers suggestions, and which company would process the photo. */
+export function useSuggestionsAvailability() {
+  return useQuery({
+    queryKey: ['garment-suggestions', 'availability'],
+    queryFn: () => apiRequest('/v1/garment-suggestions/availability', { schema: GarmentSuggestionsAvailabilitySchema }),
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+/** AI suggestions for a picked photo, uploading it first if needed. Nothing is saved to the wardrobe. */
+export function useGarmentSuggestions(upload: PhotoUploader) {
+  return useMutation({
+    mutationFn: async (photo: PickedPhoto) => requestSuggestions(await upload(photo)),
+  });
+}
+
 export function useGarments() {
   return useQuery({ queryKey: garmentKeys.all, queryFn: listGarments });
 }
@@ -57,11 +110,11 @@ export function useGarment(id: string) {
   });
 }
 
-export function useCreateGarment() {
+export function useCreateGarment(upload: PhotoUploader = uploadPhoto) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({ draft, photo }: { draft: Omit<CreateGarmentRequest, 'imageId'>; photo: PickedPhoto }) => {
-      const imageId = await uploadPhoto(photo);
+      const imageId = await upload(photo);
       const body = CreateGarmentRequestSchema.parse({ ...draft, imageId });
       return apiRequest('/v1/garments', { method: 'POST', body, schema: GarmentSchema });
     },

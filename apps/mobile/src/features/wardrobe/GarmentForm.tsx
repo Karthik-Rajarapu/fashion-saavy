@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Image, Linking, StyleSheet, TextInput, View } from 'react-native';
 import {
   GARMENT_CATEGORIES,
@@ -6,6 +6,7 @@ import {
   type GarmentAttributes,
   type GarmentCategory,
   type GarmentOccasion,
+  type GarmentSuggestionsResponse,
 } from '@fashion-saavy/contracts';
 import { pickPhoto, type PickedPhoto } from '../../platform/photos';
 import { AppText } from '../../ui/AppText';
@@ -45,8 +46,49 @@ export type GarmentFormResult = {
   photo: PickedPhoto | null;
 };
 
+/** Fields that AI suggestions can fill. The fit note is the user's alone. */
+type SuggestibleField = 'category' | 'name' | 'color' | 'pattern' | 'material' | 'occasions';
+const SUGGESTIBLE: readonly SuggestibleField[] = ['category', 'name', 'color', 'pattern', 'material', 'occasions'];
+
+const isEmpty = (values: GarmentFormValues, field: SuggestibleField) => {
+  const value = values[field];
+  return value === null || value === '' || (Array.isArray(value) && value.length === 0);
+};
+const emptyValue = <K extends SuggestibleField>(field: K): GarmentFormValues[K] => EMPTY_GARMENT_FORM[field];
+
+/** Offered by screens that support AI suggestions (adding a garment). */
+export type SuggestionsControl = {
+  /** The company that would process the photo, named before anything is sent. */
+  processor: string;
+  /** Resolves to null when suggestions couldn't be fetched; `error` then says why. */
+  request: (photo: PickedPhoto) => Promise<GarmentSuggestionsResponse | null>;
+  pending: boolean;
+  /** A user-safe message about the last failed request. */
+  error: string | null;
+  /** Forgets the last request's outcome (used when the photo changes). */
+  reset: () => void;
+};
+
+/** Shown before any photo is sent, so the user knows where it goes. The server names the processor. */
+export const suggestionsDisclosure = (processor: string) =>
+  `This sends the photo to ${processor}, the AI service we use, to suggest its type, colour and pattern. Suggestions only fill empty fields, and nothing is saved until you tap Save.`;
+
+function noteFor(response: GarmentSuggestionsResponse, filled: number): string {
+  if (response.unsupported === 'shoes') return 'This looks like shoes. Fashion Saavy covers clothing only for now.';
+  if (response.unsupported === 'not_clothing') {
+    return "We couldn't spot a garment in this photo, so there's nothing to suggest. You can still fill in the details yourself.";
+  }
+  if (Object.keys(response.suggestions).length === 0) {
+    return "We couldn't suggest anything confidently for this photo. Fill in what you know.";
+  }
+  if (filled === 0) return 'Nothing changed: the details you entered are kept.';
+  return 'Suggestions added and marked below. Check them before you save.';
+}
+
 type Props = {
   initialValues: GarmentFormValues;
+  /** AI suggestions for the picked photo; omitted where they aren't offered. */
+  suggestions?: SuggestionsControl;
   /** An already-saved photo (edit mode). */
   existingPhotoUrl?: string | null;
   /** New garments need a photo; edits may keep the existing one. */
@@ -63,6 +105,7 @@ const blankToNull = (value: string): string | null => (value.trim() === '' ? nul
 
 export function GarmentForm({
   initialValues,
+  suggestions,
   existingPhotoUrl = null,
   requirePhoto,
   submitLabel,
@@ -71,25 +114,78 @@ export function GarmentForm({
   onSubmit,
   onCancel,
 }: Props) {
-  const [values, setValues] = useState(initialValues);
+  // Values and which of them are still unreviewed suggestions change together, so they share one state.
+  const [form, setForm] = useState<{ values: GarmentFormValues; suggested: SuggestibleField[] }>({
+    values: initialValues,
+    suggested: [],
+  });
+  const values = form.values;
   const [photo, setPhoto] = useState<PickedPhoto | null>(null);
   const [photoProblem, setPhotoProblem] = useState<'denied' | 'failed' | null>(null);
   const [showErrors, setShowErrors] = useState(false);
-  const set = <K extends keyof GarmentFormValues>(key: K, value: GarmentFormValues[K]) =>
-    setValues((current) => ({ ...current, [key]: value }));
+  const [suggestionNote, setSuggestionNote] = useState<string | null>(null);
+  // Refs, because a suggestion may arrive after the user has edited a field or picked another photo.
+  const touched = useRef(new Set<keyof GarmentFormValues>());
+  const photoUri = useRef<string | null>(null);
+  const requesting = useRef(false);
+
+  /** A change by the user: it is theirs from now on, and no suggestion will replace it. */
+  const set = <K extends keyof GarmentFormValues>(key: K, value: GarmentFormValues[K]) => {
+    touched.current.add(key);
+    setForm((current) => ({
+      values: { ...current.values, [key]: value },
+      suggested: current.suggested.filter((field) => field !== key),
+    }));
+  };
 
   const shownPhotoUri = photo?.uri ?? existingPhotoUrl;
   const missingPhoto = requirePhoto && photo === null;
   const missingCategory = values.category === null;
+  const isSuggested = (field: SuggestibleField) => form.suggested.includes(field);
 
   async function choose(source: 'camera' | 'library') {
     setPhotoProblem(null);
     try {
       const result = await pickPhoto(source);
-      if (result.kind === 'picked') setPhoto(result.photo);
+      if (result.kind === 'picked') {
+        setPhoto(result.photo);
+        photoUri.current = result.photo.uri;
+        // Suggestions described the previous photo: clear the ones the user hasn't reviewed.
+        setForm((current) => {
+          const cleared = { ...current.values };
+          for (const field of current.suggested) Object.assign(cleared, { [field]: emptyValue(field) });
+          return { values: cleared, suggested: [] };
+        });
+        setSuggestionNote(null);
+        suggestions?.reset();
+      }
       if (result.kind === 'denied') setPhotoProblem('denied');
     } catch {
       setPhotoProblem('failed');
+    }
+  }
+
+  async function suggest() {
+    if (!suggestions || !photo || requesting.current) return;
+    requesting.current = true;
+    setSuggestionNote(null);
+    try {
+      const response = await suggestions.request(photo);
+      if (!response || photoUri.current !== photo.uri) return;
+      const offered = response.suggestions;
+      // Fill only fields the user hasn't touched and that are still empty. Their entries always win.
+      const filled = SUGGESTIBLE.filter(
+        (field) => offered[field] !== undefined && !touched.current.has(field) && isEmpty(values, field),
+      );
+      setForm((current) => {
+        const next = { ...current.values };
+        const applied = filled.filter((field) => !touched.current.has(field) && isEmpty(current.values, field));
+        for (const field of applied) Object.assign(next, { [field]: offered[field] });
+        return { values: next, suggested: [...new Set([...current.suggested, ...applied])] };
+      });
+      setSuggestionNote(noteFor(response, filled.length));
+    } finally {
+      requesting.current = false;
     }
   }
 
@@ -166,8 +262,32 @@ export function GarmentForm({
         )}
       </View>
 
+      {suggestions && photo && (
+        <View style={styles.notice}>
+          <Button
+            label={suggestions.pending ? 'Looking at your photo…' : 'Suggest details from photo'}
+            variant="secondary"
+            disabled={suggestions.pending || submitting}
+            onPress={() => void suggest()}
+          />
+          <AppText variant="small" tone="muted">
+            {suggestionsDisclosure(suggestions.processor)}
+          </AppText>
+          {suggestionNote && (
+            <AppText variant="small" accessibilityLiveRegion="polite">
+              {suggestionNote}
+            </AppText>
+          )}
+          {suggestions.error && (
+            <AppText variant="small" tone="accent" accessibilityLiveRegion="polite">
+              {suggestions.error}
+            </AppText>
+          )}
+        </View>
+      )}
+
       <View style={styles.section}>
-        <AppText variant="kicker">Category</AppText>
+        <SectionLabel label="Category" variant="kicker" suggested={isSuggested('category')} />
         <View style={styles.chips}>
           {GARMENT_CATEGORIES.map((category) => (
             <Chip
@@ -191,14 +311,42 @@ export function GarmentForm({
       <View style={styles.section}>
         <AppText variant="kicker">Details (optional)</AppText>
         <Rule strong />
-        <Field label="Name" value={values.name} onChange={(v) => set('name', v)} placeholder="e.g. White linen shirt" max={80} />
-        <Field label="Colour" value={values.color} onChange={(v) => set('color', v)} placeholder="e.g. Indigo" max={40} />
-        <Field label="Pattern" value={values.pattern} onChange={(v) => set('pattern', v)} placeholder="e.g. Checked" max={40} />
-        <Field label="Material" value={values.material} onChange={(v) => set('material', v)} placeholder="e.g. Cotton" max={40} />
+        <Field
+          label="Name"
+          suggested={isSuggested('name')}
+          value={values.name}
+          onChange={(v) => set('name', v)}
+          placeholder="e.g. White linen shirt"
+          max={80}
+        />
+        <Field
+          label="Colour"
+          suggested={isSuggested('color')}
+          value={values.color}
+          onChange={(v) => set('color', v)}
+          placeholder="e.g. Indigo"
+          max={40}
+        />
+        <Field
+          label="Pattern"
+          suggested={isSuggested('pattern')}
+          value={values.pattern}
+          onChange={(v) => set('pattern', v)}
+          placeholder="e.g. Checked"
+          max={40}
+        />
+        <Field
+          label="Material"
+          suggested={isSuggested('material')}
+          value={values.material}
+          onChange={(v) => set('material', v)}
+          placeholder="e.g. Cotton"
+          max={40}
+        />
       </View>
 
       <View style={styles.section}>
-        <AppText variant="label">Good for</AppText>
+        <SectionLabel label="Good for" variant="label" suggested={isSuggested('occasions')} />
         <View style={styles.chips}>
           {GARMENT_OCCASIONS.map((occasion) => {
             const selected = values.occasions.includes(occasion);
@@ -238,9 +386,28 @@ export function GarmentForm({
   );
 }
 
+/** Marks a value filled in by a suggestion until the user changes it. */
+function SuggestedTag() {
+  return (
+    <AppText variant="small" tone="accent">
+      Suggested, check it
+    </AppText>
+  );
+}
+
+function SectionLabel({ label, variant, suggested }: { label: string; variant: 'kicker' | 'label'; suggested: boolean }) {
+  return (
+    <View style={styles.labelRow}>
+      <AppText variant={variant}>{label}</AppText>
+      {suggested && <SuggestedTag />}
+    </View>
+  );
+}
+
 function Field({
   label,
   hint,
+  suggested = false,
   value,
   onChange,
   placeholder,
@@ -248,6 +415,7 @@ function Field({
 }: {
   label: string;
   hint?: string;
+  suggested?: boolean;
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
@@ -255,7 +423,7 @@ function Field({
 }) {
   return (
     <View style={styles.field}>
-      <AppText variant="label">{label}</AppText>
+      <SectionLabel label={label} variant="label" suggested={suggested} />
       {hint && (
         <AppText variant="small" tone="muted">
           {hint}
@@ -291,6 +459,7 @@ const styles = StyleSheet.create({
   notice: { gap: space.xs },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   field: { gap: space.xs },
+  labelRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: space.sm },
   input: {
     minHeight: minTouch,
     borderBottomWidth: 1,

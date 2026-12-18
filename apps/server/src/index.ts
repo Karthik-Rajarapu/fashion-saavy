@@ -3,7 +3,8 @@ import { serve } from '@hono/node-server';
 import { loadConfig } from './config';
 import { createApp } from './http/app';
 import { createAuth } from './modules/identity';
-import { createWardrobeService } from './modules/wardrobe';
+import { createSuggestionService, createWardrobeService } from './modules/wardrobe';
+import { createGarmentAttributeExtractor } from './platform/ai';
 import { openDatabase } from './platform/db/client';
 import { createEmailSender } from './platform/email';
 import { createLocalDiskStorage } from './platform/storage/local-disk-storage';
@@ -25,9 +26,23 @@ if (emailSender.kind === 'resend') {
   console.warn(`Email delivery: development outbox. Sign-in codes are written to ${config.dataDir}/dev-outbox/, not emailed.`);
 }
 
+const extractor = createGarmentAttributeExtractor(config.ai);
+const suggestions = createSuggestionService({
+  db: database.db,
+  storage,
+  extractor,
+  limits: config.suggestionLimits,
+  pendingTimeoutMs: (config.ai.provider === 'none' ? 0 : config.ai.timeoutMs) + 30_000,
+});
+console.log(
+  extractor
+    ? `AI garment suggestions: ${extractor.provider} (${extractor.model}).`
+    : 'AI garment suggestions: off (AI_PROVIDER=none). Users fill in garment details themselves.',
+);
+
 const auth = createAuth({ db: database.db, secret: config.authSecret, emailSender, appScheme: APP_SCHEME });
 
-const server = serve({ fetch: createApp({ auth, wardrobe, storage }).fetch, port: config.port }, (info) => {
+const server = serve({ fetch: createApp({ auth, wardrobe, suggestions, storage }).fetch, port: config.port }, (info) => {
   console.log(`API listening on port ${info.port}`);
 });
 

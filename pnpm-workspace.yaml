@@ -9,3 +9,7 @@ autoInstallPeers: false
 # Dependencies allowed to run install scripts (pnpm blocks all others).
 allowBuilds:
   esbuild: true
+  # Not needed: @google/genai's preinstall is a no-op echo (its "prepare" only applies to git checkouts), and
+  # protobufjs's postinstall only prints a version-scheme warning.
+  '@google/genai': false
+  protobufjs: false

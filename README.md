@@ -6,10 +6,11 @@ It is a **native cross-platform mobile app for Android and iOS**, backed by a se
 
 ## Status
 
-**Early build.** The mobile app has its four primary destinations (Home, Wardrobe, Stylist, Profile) with the visual identity in place.
+**Early build.** The mobile app has its four primary destinations (Home, Wardrobe, Stylist, Profile) with an earlier visual style in place. The decided identity is in [VISUAL.md](docs/VISUAL.md).
 
 - **Works:** the wardrobe. You can add a garment with a photo, review and edit its details, see it in Wardrobe, edit it and delete it. Garments and photos are stored by the API server, so they survive app restarts.
-- **Sign-in:** passwordless email codes (Better Auth). Every wardrobe request is tied to a verified server-side session. Codes are emailed through **Resend** when it's configured, or written to a local development outbox (`apps/server/.data/dev-outbox/sign-in-codes.jsonl`). No sending domain is verified yet, so sign-in isn't usable by real users (see [Sign-in email](#sign-in-email)).
+- **Sign-in:** passwordless email codes (Better Auth), to be replaced by Google and Apple sign-in for V1 (see [ARCHITECTURE.md §11](docs/ARCHITECTURE.md#11-authentication--authorization)). Every wardrobe request is tied to a verified server-side session. Codes are emailed through **Resend** when it's configured, or written to a local development outbox (`apps/server/.data/dev-outbox/sign-in-codes.jsonl`). No sending domain is verified yet, so sign-in isn't usable by real users (see [Sign-in email](#sign-in-email)).
+- **AI suggestions (optional, off by default):** when adding a garment, "Suggest details from photo" reads the photo with Google Gemini or Anthropic Claude (server setting) and fills empty fields with marked suggestions the user reviews before saving (see [Garment suggestions (AI)](#garment-suggestions-ai)).
 - **Development-only foundations:** the database is embedded PostgreSQL (PGlite) and photos are kept on the server's local disk. The server refuses to run in production (see [ARCHITECTURE.md](docs/ARCHITECTURE.md), "Open architecture decisions").
 - **Not built yet:** the style questionnaire, outfit generation and Try-On. Home stories and the example Style Profile are sample content and are labelled as such.
 
@@ -19,6 +20,8 @@ It is a **native cross-platform mobile app for Android and iOS**, backed by a se
 |---|---|
 | [docs/PRODUCT.md](docs/PRODUCT.md) | Vision, target user, product concepts, V1 scope, non-goals, open questions |
 | [docs/UX.md](docs/UX.md) | Information architecture, navigation, user journeys, experience principles |
+| [docs/ONBOARDING.md](docs/ONBOARDING.md) | The style questionnaire and the Style Profile summary |
+| [docs/VISUAL.md](docs/VISUAL.md) | Visual direction, design tokens, typefaces, image rules |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Stack, mobile/server boundary, data, AI and Try-On boundaries, security, constraints, open architecture decisions |
 | [CLAUDE.md](CLAUDE.md) | Working rules for development, for AI agents and for humans |
 
@@ -94,6 +97,8 @@ Prerequisites: dependencies installed (`pnpm install`), a compatible version of 
 
 ### Sign-in email
 
+This covers the current email-code sign-in, which goes away once Google and Apple sign-in are built. There is no need to verify a sending domain for V1.
+
 The server sends sign-in codes through the provider named by `EMAIL_PROVIDER` in `apps/server/.env`. It has no default, and the server won't start without it.
 
 - **`dev-outbox` (local development, no account needed).** Nothing is emailed. Each code is appended to `apps/server/.data/dev-outbox/sign-in-codes.jsonl` (gitignored), and the console shows only a masked address. Read the latest code with `Get-Content apps\server\.data\dev-outbox\sign-in-codes.jsonl -Tail 1` (PowerShell) or `tail -n 1` on that file. The server refuses this mode in production.
@@ -107,6 +112,31 @@ The server sends sign-in codes through the provider named by `EMAIL_PROVIDER` in
 - **Until a domain is verified,** Resend's test sender `onboarding@resend.dev` only delivers to the email address of the Resend account owner. That's fine for trying the flow with your own inbox, but it's not a way to reach other users. The server refuses that sender in production.
 - **Verifying a sending domain** needs the Resend dashboard and DNS access. Add the domain in Resend → Domains, create the DNS records it lists (SPF/DKIM, optionally DMARC and a return-path) at your DNS host, and wait for Resend to show it as verified. Then set `AUTH_EMAIL_FROM` to an address on that domain.
 - **Testing safely:** the automated tests never call Resend (they use a fake transport). For a manual check, request a code for an inbox you own. Codes never appear in server logs; don't paste them or your API key into issues or chats.
+
+### Garment suggestions (AI)
+
+Off unless `AI_PROVIDER` is set to `gemini` or `anthropic` in `apps/server/.env`. When it's off, the app doesn't offer suggestions and garments are added by hand as before.
+
+- **Turning it on:** set one provider in `apps/server/.env` only. These are never `EXPO_PUBLIC_*` values, never in the app, and never committed:
+  ```sh
+  AI_PROVIDER=gemini
+  GEMINI_API_KEY=...             # Google AI Studio → Get API key
+  # AI_GARMENT_MODEL=gemini-3.5-flash-lite   (the default for gemini)
+  ```
+  or
+  ```sh
+  AI_PROVIDER=anthropic
+  ANTHROPIC_API_KEY=sk-ant-...   # Claude Console → API keys
+  # AI_GARMENT_MODEL=claude-haiku-5-5   (the default for anthropic)
+  ```
+  Restart `pnpm dev:server`. The startup log says `AI garment suggestions: <provider> (<model>)`, and the server refuses to start if the key is missing or the model belongs to the other provider. Other limits (timeout, per-user hourly and daily requests, calls at once) are listed in `.env.example`.
+- **What is sent:** a 1024 px re-encoded copy of the already processed photo (no EXIF/GPS), with a fixed prompt. Before the user taps, the app names the company that will process the photo (Google or Anthropic, as reported by the server). Nothing else about the user is sent. Gemini requests use `store: false`, so Google doesn't keep the request as a stored interaction.
+- **Gemini free tier:** a free-tier AI Studio key is fine for trying this with your own photos, but Google's pricing page indicates free-tier data may be used to improve Google's products (paid-tier data isn't). Don't use a free-tier key with other people's photos.
+- **What is stored:** only the structured suggestions and call metadata (model, prompt version, tokens, latency), in `garment_suggestion_requests`, deleted with the photo. A photo is read at most once; asking again returns the stored result.
+- **Logs:** one line per call with the image id, model, outcome category, latency and token counts. Never the image, the suggestions or provider error text.
+- **Cost:** a short prompt, one image and a short answer per photo. That is free on Gemini's free tier (within Google's rate limits, shown in AI Studio), and a fraction of a cent per photo at either provider's published paid pricing. The per-user limits cap it. Check real usage in AI Studio or the Claude Console.
+- **Abandoned photos:** asking for suggestions uploads the photo before Save. If the user then cancels, the processed photo stays in storage, unattached to any garment. There's no automatic cleanup yet.
+- **Testing safely:** automated tests never call Google or Anthropic (they use a fake transport or a fake provider). For a manual check, add a garment with a photo of your own clothing.
 
 ### Dependency notes
 
