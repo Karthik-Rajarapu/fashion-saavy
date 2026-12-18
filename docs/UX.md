@@ -1,6 +1,6 @@
 # Fashion Saavy — UX
 
-> Authoritative for **how the user experiences** Fashion Saavy. Product definitions and scope live in [PRODUCT.md](PRODUCT.md); this document doesn't repeat them. Exact colors, typography, spacing, motion, breakpoints, component specs and microcopy are set during visual design and implementation, not here.
+> Authoritative for **how the user experiences** Fashion Saavy. Product definitions, rules and scope live in [PRODUCT.md](PRODUCT.md), the questionnaire and style summary in [ONBOARDING.md](ONBOARDING.md), and colors, typography and image rules in [VISUAL.md](VISUAL.md). This document doesn't repeat them. Spacing, motion, component specs and microcopy are set during implementation.
 
 ## Experience character
 
@@ -11,7 +11,7 @@ Images, garments and composition carry the meaning; text supports them.
 ## Information architecture
 
 ```text
-Home ─────── personalized inspiration, style case studies
+Home ─────── personalized inspiration, style case studies, expiring-soon card
 Wardrobe ─── garment library → garment detail / add garment
 Stylist ──── request → outfit → refine → save / feedback / Try-On
 Profile ──── style summary, retake questionnaire, saved outfits, account
@@ -30,14 +30,23 @@ Four destinations: **Home | Wardrobe | Stylist | Profile**.
 
 ## Major user journeys
 
-1. **First run:** welcome → questionnaire → Style Profile reveal → add first garments → first outfit.
+1. **First run:** welcome → sign in → birthday → questionnaire → Style Profile reveal → add first garments → first outfit.
 2. **Daily outfit:** Stylist → optional context ("college tomorrow, it's hot") → outfit → refine → save or mark Worn.
 3. **Style a specific garment:** Wardrobe → garment → "Style this" → Stylist with that garment locked in.
-4. **Learn from inspiration:** Home → case study → "why it works" → "try this idea with my wardrobe" → Stylist.
-5. **Return visit:** reminder about a saved outfit that is about to expire → extend or let it go.
+4. **Learn from inspiration:** Home → case study → "why it works" → "Try this with my wardrobe" → Stylist.
+5. **Return visit:** Home shows that a saved outfit is about to expire → extend or let it go.
 6. **Identity change:** Profile → retake questionnaire → new Style Profile summary.
 
+## Sign-in and age step
+
+- Sign-in is one tap: **Google**, plus **Apple** on iOS.
+- New users are then asked "When's your birthday?", once. Returning users never see this step.
+- The screen doesn't mention a minimum age or hint at the cutoff.
+- If the user is under 18, a polite, final message explains that Fashion Saavy isn't available to them yet. They don't reach the questionnaire, and nothing is saved.
+
 ## Onboarding
+
+The questions, their order and the summary content are in [ONBOARDING.md](ONBOARDING.md).
 
 - It should feel like a fashion experience, not a settings form. Questions should be visual where possible (for example, choosing between images, aesthetics and silhouettes).
 - Keep it as short as possible while still producing a meaningful profile. Show progress, and allow the user to go back.
@@ -47,17 +56,20 @@ Four destinations: **Home | Wardrobe | Stylist | Profile**.
 
 ## Style Profile
 
-- Shown as a concise, human-readable **summary**, with style direction, key preferences and the contexts they dress for. Raw questionnaire answers aren't shown.
+- Shown as a concise, human-readable **summary** ([content and tone](ONBOARDING.md#style-profile-summary)). Raw questionnaire answers aren't shown.
 - It can't be edited field by field. Changing the identity means **retaking the questionnaire**, presented as a deliberate action that replaces the current profile.
 - Small adjustments that come from feedback happen implicitly in the Stylist and never rewrite the profile summary.
 
 ## Wardrobe
 
 - A visual grid of the user's garments, with filtering and browsing by category, color and similar attributes.
-- **Adding a garment:** take or upload a photo → AI proposes attributes → user reviews → user confirms. Proposed values are clearly marked as suggestions until the user confirms them, and corrections take a single tap.
+- **Adding a garment:** take or upload a photo → the app prepares a cutout and AI proposes attributes → user reviews → user confirms.
+- **Capture tips**, shown briefly when taking or choosing a photo: lay the garment flat or hang it on a plain background, in good light.
+- **Cutout review:** the user sees the garment cut out from its background. If it looks wrong, they can retry with another photo or choose **Use original photo**. A slow or failed cutout never stops them from saving the garment.
+- Proposed values are clearly marked as suggestions until the user confirms them, and corrections take a single tap.
 - Attributes are disclosed progressively: show the essentials first and keep detailed attributes one step away.
 - Fit is assumed. The user only sets a fit note when a garment doesn't fit as expected.
-- Clothing only in V1. If the user tries to add shoes, the app explains politely that they aren't supported yet.
+- Clothing only in V1. If the user tries to add shoes or another [excluded item](PRODUCT.md#garment-taxonomy-v1), the app explains politely that it isn't supported yet.
 - From any garment, the user can go to **Style this**.
 
 ## Stylist
@@ -70,9 +82,11 @@ The Stylist is the primary interaction.
 
 ## Outfit experience
 
-The outfit is the visual focus. It is composed from the user's own garment images and shows:
+The outfit is the visual focus. It is a **flat-lay collage**: cutouts of the user's own garments on a clean canvas, in fixed positions, with the layer behind, the top above, the bottom below and the drape to one side. A one-piece takes the place of the top and bottom. A garment without a cutout appears as a photo card instead.
 
-- the selected garments as one coherent composition
+It shows:
+
+- the selected garments as one coherent collage
 - a short rationale for why the combination works
 - the context it was made for
 - the available actions: **Refine**, **Save**, **Feedback**, **Try On**
@@ -87,9 +101,17 @@ The outfit is the visual focus. It is composed from the user's own garment image
 ## Feedback loop
 
 - Love / Okay / Not for me / Worn are always reachable from an outfit with one tap. They are never a mandatory survey.
-- **Worn** should be easy to record both right away and later (for example, from Saved Outfits).
-- An optional "why" may be offered after **Not for me**, but it must be skippable.
+- The rules for ratings, Worn and reasons are in [PRODUCT.md](PRODUCT.md#feedback-rules).
+- The current rating is visibly selected, and tapping another one changes it. Worn is a separate control, so it can be combined with any rating.
+- **Worn** is easy to record right away or later (for example, from Saved Outfits). One tap records today, with an option to pick a recent past date. A short "Marked as worn · Undo" toast follows.
+- After **Not for me**, a skippable row of reason chips appears. There is no text field.
 - The product may show that it is learning ("more like this"), but it never presents itself as a scoring engine.
+
+## Case studies
+
+- A case study is a short visual read: the hero collage first, then three "why it works" principles, then **Try this with my wardrobe**.
+- That action opens the Stylist with the idea already filled in as the request.
+- Home orders case studies by how well their style tags match the user's Style Profile.
 
 ## Try-On
 
@@ -105,9 +127,9 @@ Outfit → Try On → camera permission (first use only) → body guidance → l
 
 ## Saved outfits
 
-- Saved from any outfit. Found under Profile, and surfaced in context (for example, on Home) when relevant.
+- Saved from any outfit and found under Profile.
 - Each saved outfit shows how long remains before it expires.
-- Before expiry (about one week ahead) the user is reminded and can **extend** it, up to the maximum, or let it expire.
+- Reminders are **in-app only**. In the last week or so, the outfit carries an **Expiring soon** label and Home shows a card for it. Both places offer **Extend**, up to the maximum, or the user can let it expire.
 - They are presented as "outfits I plan to wear", not as an archive.
 
 ## Profile

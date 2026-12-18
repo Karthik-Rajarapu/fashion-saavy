@@ -10,6 +10,8 @@ Fashion Saavy is a wardrobe-first AI personal stylist for students and young adu
 |---|---|
 | What are we building and why? Scope, non-goals | [docs/PRODUCT.md](docs/PRODUCT.md) |
 | How does the user experience it? | [docs/UX.md](docs/UX.md) |
+| What does the questionnaire ask, and what does the style summary show? | [docs/ONBOARDING.md](docs/ONBOARDING.md) |
+| How does it look? Tokens, type, image rules | [docs/VISUAL.md](docs/VISUAL.md) |
 | How is it built? Stack, boundaries, constraints | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | How do I run it? | [README.md](README.md) |
 
